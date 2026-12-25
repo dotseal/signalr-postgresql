@@ -32,11 +32,11 @@ internal sealed class PostgresPublisher(NpgsqlDataSource dataSource, PostgresCha
         }
     }
 
-    // Completes when the batch that carries the message commits.
-    public Task PublishAsync(IReadOnlyList<string> logicalChannels, ReadOnlyMemory<byte> content)
+    // Completes when the batch that carries the message commits. The server is the destination of an answer.
+    public Task PublishAsync(IReadOnlyList<string> logicalChannels, ReadOnlyMemory<byte> content, string? destinationServer = null)
     {
         var item = new Item();
-        foreach (var (channel, destinations) in channels.GroupByChannel(logicalChannels))
+        foreach (var (channel, destinations) in channels.GroupByChannel(logicalChannels, destinationServer))
         {
             Add(item, channel, destinations, content);
         }

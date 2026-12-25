@@ -30,13 +30,29 @@ internal sealed class PostgresBus : IAsyncDisposable
 
     internal PostgresListener Listener { get; }
 
+    // For tests.
+    internal IReadOnlyList<string> Subscriptions
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return [.. _queues.Keys];
+            }
+        }
+    }
+
     public Task ConnectAsync()
     {
         Publisher.Start();
         return Listener.ConnectAsync();
     }
 
-    public Task PublishAsync(IReadOnlyList<string> channels, ReadOnlyMemory<byte> content) => Publisher.PublishAsync(channels, content);
+    // Also while reconnecting: completes, or fails, with the attempt that is running or the next one.
+    public Task WhenConnectedAsync() => Listener.WhenConnectedAsync();
+
+    public Task PublishAsync(IReadOnlyList<string> channels, ReadOnlyMemory<byte> content, string? serverName = null)
+        => Publisher.PublishAsync(channels, content, serverName);
 
     public void Subscribe(string channel, Func<PostgresEnvelope, Task> handler)
     {

@@ -64,6 +64,16 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
         }
     }
 
+    // For whoever needs an answer, which only arrives while this server listens. While disconnected, takes the result of
+    // the attempt that is running or, between attempts, of the next one.
+    public Task WhenConnectedAsync()
+    {
+        lock (_lock)
+        {
+            return _connected ? Task.CompletedTask : _attempt.Task;
+        }
+    }
+
     public void Add(string logicalChannel)
     {
         var channel = channels.GetChannel(logicalChannel);

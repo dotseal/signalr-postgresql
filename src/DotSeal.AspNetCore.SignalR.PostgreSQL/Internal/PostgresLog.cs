@@ -15,6 +15,12 @@ internal static partial class PostgresLog
     [LoggerMessage(9, LogLevel.Error, "Connection to PostgreSQL failed.", EventName = "ConnectionFailed")]
     public static partial void ConnectionFailed(ILogger logger, Exception exception);
 
+    [LoggerMessage(10, LogLevel.Debug, "Failed writing message.", EventName = "FailedWritingMessage")]
+    public static partial void FailedWritingMessage(ILogger logger, Exception exception);
+
+    [LoggerMessage(11, LogLevel.Warning, "Error processing message for internal server message.", EventName = "InternalMessageFailed")]
+    public static partial void InternalMessageFailed(ILogger logger, Exception exception);
+
     [LoggerMessage(14, LogLevel.Error, "Error connecting to PostgreSQL.", EventName = "ErrorConnecting")]
     public static partial void ErrorConnecting(ILogger logger, Exception ex);
 
