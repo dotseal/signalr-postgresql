@@ -82,6 +82,26 @@ public abstract class PostgresBusTests(PostgresFixture postgres, ChannelMode mod
         Assert.True(first.Commands.Count(command => command.IsBatch) < 1000);
     }
 
+    // What waits behind a batch in flight goes in batches of up to 1 MB of text, and a message above that goes alone.
+    [Fact]
+    public async Task BatchesStayUnderTheSizeLimit()
+    {
+        await using var bus = CreateBus();
+        using var hold = new ManualResetEventSlim();
+        bus.Executing = _ => hold.Wait(TestBus.Limit);
+
+        int[] sizes = [1, .. Enumerable.Repeat(100_000, 10), 1_500_000, 100_000, 100_000];
+        var first = bus.Bus.PublishAsync(["all"], new byte[sizes[0]]);
+        Assert.True(SpinWait.SpinUntil(() => !bus.Commands.IsEmpty, TestBus.Limit));
+        var sent = sizes.Skip(1).Select(size => bus.Bus.PublishAsync(["all"], new byte[size])).ToArray();
+        hold.Set();
+        await Task.WhenAll([first, .. sent]).WaitAsync(TestBus.Limit);
+
+        // The id of the message comes after the version, in every part.
+        var messages = bus.Commands.Select(command => command.Payloads.Select(payload => payload.Substring(1, NotificationFormat.IdLength)).Distinct().Count());
+        Assert.Equal([1, 7, 3, 1, 2], messages);
+    }
+
     [Fact]
     public async Task MessageStillInTheQueueWhenDisposedFails()
     {
