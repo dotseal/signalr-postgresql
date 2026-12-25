@@ -20,13 +20,15 @@ public sealed class SharedHubServers(PostgresFixture postgres) : HubServers(post
 // Two applications with Kestrel, registered with AddPostgres and a connection string, the way an application does it.
 public abstract class HubServers(PostgresFixture postgres, ChannelMode mode) : HubServerPair(postgres.ConnectionString, mode)
 {
-    // The tests of this collection run one at a time, so the sessions that listen are of these servers.
-    // Two servers with four hubs each. Ends when all of them listen again.
+    // The tests of this collection run one at a time, so the sessions are of these servers: two, with four hubs each.
+    // An idle session is probed, and then its last query no longer says what it does. Right after every hub has
+    // published, the sessions that didn't are the ones that listen. Ends when all of them listen again.
     public async Task RestartListenersAsync()
     {
-        const string Listening = "FROM pg_stat_activity WHERE state = 'idle' AND (query LIKE 'LISTEN%' OR query LIKE 'UNLISTEN \"%')";
-        await postgres.ExecuteAsync($"SELECT pg_terminate_backend(pid, 10000) {Listening}");
-        await postgres.WaitForAsync($"SELECT count(*) = 8 {Listening}");
+        const string Idle = "FROM pg_stat_activity WHERE application_name = 'DotSeal.SignalR' AND state = 'idle'";
+        await PublishFromEveryHubAsync();
+        await postgres.ExecuteAsync($"SELECT pg_terminate_backend(pid, 10000) {Idle} AND query NOT LIKE '%pg_notify%'");
+        await postgres.WaitForAsync($"SELECT count(*) = 8 {Idle} AND query LIKE 'LISTEN%'");
     }
 }
 
@@ -51,6 +53,20 @@ public class HubServerPair(string connectionString, ChannelMode mode) : IAsyncLi
         _applications.RemoveAt(0);
         await StartAsync();
         _applications.Reverse();
+    }
+
+    protected async Task PublishFromEveryHubAsync()
+    {
+        foreach (var application in _applications)
+        {
+            await PublishAsync<EchoHub>(application);
+            await PublishAsync<StatefulHub>(application);
+            await PublishAsync<ScenarioHub>(application);
+            await PublishAsync<OtherScenarioHub>(application);
+        }
+
+        static Task PublishAsync<THub>(WebApplication application) where THub : Hub
+            => application.Services.GetRequiredService<IHubContext<THub>>().Clients.Group("nobody").SendAsync("Message").WaitAsync(TestBus.Limit);
     }
 
     private async Task StartAsync()
