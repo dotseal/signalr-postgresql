@@ -18,7 +18,9 @@ public sealed class DedicatedHubServers(PostgresFixture postgres) : HubServers(p
 public sealed class SharedHubServers(PostgresFixture postgres) : HubServers(postgres, ChannelMode.Shared);
 
 // Two applications with Kestrel, registered with AddPostgres and a connection string, the way an application does it.
-public abstract class HubServers(PostgresFixture postgres, ChannelMode mode) : IAsyncLifetime
+public abstract class HubServers(PostgresFixture postgres, ChannelMode mode) : HubServerPair(postgres.ConnectionString, mode);
+
+public class HubServerPair(string connectionString, ChannelMode mode) : IAsyncLifetime
 {
     private readonly string _prefix = Guid.NewGuid().ToString("N");
     private readonly List<WebApplication> _applications = [];
@@ -29,29 +31,40 @@ public abstract class HubServers(PostgresFixture postgres, ChannelMode mode) : I
 
     public async Task InitializeAsync()
     {
-        for (var i = 0; i < 2; i++)
-        {
-            var builder = WebApplication.CreateBuilder();
-            builder.Logging.ClearProviders();
-            builder.WebHost.UseUrls("http://127.0.0.1:0");
-            builder.Services
-                .AddSignalR(options => options.EnableDetailedErrors = true)
-                .AddMessagePackProtocol()
-                .AddPostgres(postgres.ConnectionString, options =>
-                {
-                    options.ChannelMode = mode;
-                    options.ChannelPrefix = _prefix;
-                });
-            builder.Services.AddSingleton<IUserIdProvider, UserNameIdProvider>();
+        await StartAsync();
+        await StartAsync();
+    }
 
-            var application = builder.Build();
-            application.MapHub<EchoHub>("/echo");
-            application.MapHub<StatefulHub>("/stateful", options => options.AllowStatefulReconnects = true);
-            application.MapHub<ScenarioHub>("/scenario");
-            application.MapHub<OtherScenarioHub>("/other");
-            _applications.Add(application);
-            await application.StartAsync();
-        }
+    public async Task RestartFirstAsync()
+    {
+        await _applications[0].DisposeAsync();
+        _applications.RemoveAt(0);
+        await StartAsync();
+        _applications.Reverse();
+    }
+
+    private async Task StartAsync()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Logging.ClearProviders();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Services
+            .AddSignalR(options => options.EnableDetailedErrors = true)
+            .AddMessagePackProtocol()
+            .AddPostgres(connectionString, options =>
+            {
+                options.ChannelMode = mode;
+                options.ChannelPrefix = _prefix;
+            });
+        builder.Services.AddSingleton<IUserIdProvider, UserNameIdProvider>();
+
+        var application = builder.Build();
+        application.MapHub<EchoHub>("/echo");
+        application.MapHub<StatefulHub>("/stateful", options => options.AllowStatefulReconnects = true);
+        application.MapHub<ScenarioHub>("/scenario");
+        application.MapHub<OtherScenarioHub>("/other");
+        _applications.Add(application);
+        await application.StartAsync();
     }
 
     public async Task DisposeAsync()
