@@ -1,0 +1,38 @@
+#nullable enable
+DotSeal.AspNetCore.SignalR.PostgreSQL.PostgresHubLifetimeManager<THub>
+DotSeal.AspNetCore.SignalR.PostgreSQL.PostgresHubLifetimeManager<THub>.Dispose() -> void
+DotSeal.AspNetCore.SignalR.PostgreSQL.PostgresHubLifetimeManager<THub>.PostgresHubLifetimeManager(Microsoft.Extensions.Logging.ILogger<DotSeal.AspNetCore.SignalR.PostgreSQL.PostgresHubLifetimeManager<THub!>!>! logger, Microsoft.Extensions.Options.IOptions<DotSeal.AspNetCore.SignalR.PostgreSQL.PostgresOptions!>! options, Microsoft.AspNetCore.SignalR.IHubProtocolResolver! hubProtocolResolver, Microsoft.Extensions.Options.IOptions<Microsoft.AspNetCore.SignalR.HubOptions!>! globalHubOptions, Microsoft.Extensions.Options.IOptions<Microsoft.AspNetCore.SignalR.HubOptions<THub!>!>! hubOptions) -> void
+DotSeal.AspNetCore.SignalR.PostgreSQL.PostgresOptions
+DotSeal.AspNetCore.SignalR.PostgreSQL.PostgresOptions.ChannelMode.get -> DotSeal.AspNetCore.SignalR.PostgreSQL.ChannelMode
+DotSeal.AspNetCore.SignalR.PostgreSQL.PostgresOptions.ChannelMode.set -> void
+DotSeal.AspNetCore.SignalR.PostgreSQL.PostgresOptions.ChannelPrefix.get -> string?
+DotSeal.AspNetCore.SignalR.PostgreSQL.PostgresOptions.ChannelPrefix.set -> void
+DotSeal.AspNetCore.SignalR.PostgreSQL.PostgresOptions.ConnectionString.get -> string?
+DotSeal.AspNetCore.SignalR.PostgreSQL.PostgresOptions.ConnectionString.set -> void
+DotSeal.AspNetCore.SignalR.PostgreSQL.PostgresOptions.DataSource.get -> Npgsql.NpgsqlDataSource?
+DotSeal.AspNetCore.SignalR.PostgreSQL.PostgresOptions.DataSource.set -> void
+DotSeal.AspNetCore.SignalR.PostgreSQL.PostgresOptions.PostgresOptions() -> void
+Microsoft.Extensions.DependencyInjection.PostgresDependencyInjectionExtensions
+override DotSeal.AspNetCore.SignalR.PostgreSQL.PostgresHubLifetimeManager<THub>.AddToGroupAsync(string! connectionId, string! groupName, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+override DotSeal.AspNetCore.SignalR.PostgreSQL.PostgresHubLifetimeManager<THub>.InvokeConnectionAsync<T>(string! connectionId, string! methodName, object?[]! args, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<T>!
+override DotSeal.AspNetCore.SignalR.PostgreSQL.PostgresHubLifetimeManager<THub>.OnConnectedAsync(Microsoft.AspNetCore.SignalR.HubConnectionContext! connection) -> System.Threading.Tasks.Task!
+override DotSeal.AspNetCore.SignalR.PostgreSQL.PostgresHubLifetimeManager<THub>.OnDisconnectedAsync(Microsoft.AspNetCore.SignalR.HubConnectionContext! connection) -> System.Threading.Tasks.Task!
+override DotSeal.AspNetCore.SignalR.PostgreSQL.PostgresHubLifetimeManager<THub>.RemoveFromGroupAsync(string! connectionId, string! groupName, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+override DotSeal.AspNetCore.SignalR.PostgreSQL.PostgresHubLifetimeManager<THub>.SendAllAsync(string! methodName, object?[]! args, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+override DotSeal.AspNetCore.SignalR.PostgreSQL.PostgresHubLifetimeManager<THub>.SendAllExceptAsync(string! methodName, object?[]! args, System.Collections.Generic.IReadOnlyList<string!>! excludedConnectionIds, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+override DotSeal.AspNetCore.SignalR.PostgreSQL.PostgresHubLifetimeManager<THub>.SendConnectionAsync(string! connectionId, string! methodName, object?[]! args, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+override DotSeal.AspNetCore.SignalR.PostgreSQL.PostgresHubLifetimeManager<THub>.SendConnectionsAsync(System.Collections.Generic.IReadOnlyList<string!>! connectionIds, string! methodName, object?[]! args, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+override DotSeal.AspNetCore.SignalR.PostgreSQL.PostgresHubLifetimeManager<THub>.SendGroupAsync(string! groupName, string! methodName, object?[]! args, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+override DotSeal.AspNetCore.SignalR.PostgreSQL.PostgresHubLifetimeManager<THub>.SendGroupExceptAsync(string! groupName, string! methodName, object?[]! args, System.Collections.Generic.IReadOnlyList<string!>! excludedConnectionIds, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+override DotSeal.AspNetCore.SignalR.PostgreSQL.PostgresHubLifetimeManager<THub>.SendGroupsAsync(System.Collections.Generic.IReadOnlyList<string!>! groupNames, string! methodName, object?[]! args, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+override DotSeal.AspNetCore.SignalR.PostgreSQL.PostgresHubLifetimeManager<THub>.SendUserAsync(string! userId, string! methodName, object?[]! args, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+override DotSeal.AspNetCore.SignalR.PostgreSQL.PostgresHubLifetimeManager<THub>.SendUsersAsync(System.Collections.Generic.IReadOnlyList<string!>! userIds, string! methodName, object?[]! args, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+override DotSeal.AspNetCore.SignalR.PostgreSQL.PostgresHubLifetimeManager<THub>.SetConnectionResultAsync(string! connectionId, Microsoft.AspNetCore.SignalR.Protocol.CompletionMessage! result) -> System.Threading.Tasks.Task!
+override DotSeal.AspNetCore.SignalR.PostgreSQL.PostgresHubLifetimeManager<THub>.TryGetReturnType(string! invocationId, out System.Type? type) -> bool
+static Microsoft.Extensions.DependencyInjection.PostgresDependencyInjectionExtensions.AddPostgres(this Microsoft.AspNetCore.SignalR.ISignalRServerBuilder! signalrBuilder) -> Microsoft.AspNetCore.SignalR.ISignalRServerBuilder!
+static Microsoft.Extensions.DependencyInjection.PostgresDependencyInjectionExtensions.AddPostgres(this Microsoft.AspNetCore.SignalR.ISignalRServerBuilder! signalrBuilder, System.Action<DotSeal.AspNetCore.SignalR.PostgreSQL.PostgresOptions!>! configure) -> Microsoft.AspNetCore.SignalR.ISignalRServerBuilder!
+static Microsoft.Extensions.DependencyInjection.PostgresDependencyInjectionExtensions.AddPostgres(this Microsoft.AspNetCore.SignalR.ISignalRServerBuilder! signalrBuilder, string! connectionString) -> Microsoft.AspNetCore.SignalR.ISignalRServerBuilder!
+static Microsoft.Extensions.DependencyInjection.PostgresDependencyInjectionExtensions.AddPostgres(this Microsoft.AspNetCore.SignalR.ISignalRServerBuilder! signalrBuilder, string! connectionString, System.Action<DotSeal.AspNetCore.SignalR.PostgreSQL.PostgresOptions!>! configure) -> Microsoft.AspNetCore.SignalR.ISignalRServerBuilder!
+DotSeal.AspNetCore.SignalR.PostgreSQL.ChannelMode
+DotSeal.AspNetCore.SignalR.PostgreSQL.ChannelMode.Dedicated = 0 -> DotSeal.AspNetCore.SignalR.PostgreSQL.ChannelMode
+DotSeal.AspNetCore.SignalR.PostgreSQL.ChannelMode.Shared = 1 -> DotSeal.AspNetCore.SignalR.PostgreSQL.ChannelMode
