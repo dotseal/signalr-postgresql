@@ -250,10 +250,15 @@ public abstract class FailureTests(PostgresFixture postgres, ChannelMode mode)
         await Assert.ThrowsAnyAsync<NpgsqlException>(() => early.WaitAsync(TestBus.Limit));
         Assert.False(late.IsCompleted);
 
+        // The listener waits between connections too, so the delay that is held can be its own and not the publisher's.
         proxy.Restore();
-        await WaitForDelayAsync(bus);
-        bus.Time.FireDelays();
-        await late.WaitAsync(TestBus.Limit);
+        bus.Time.HoldDelays = false;
+        await TestBus.WaitUntilAsync(() =>
+        {
+            bus.Time.FireDelays();
+            return late.IsCompleted;
+        });
+        await late;
 
         async Task RetryAsync()
         {
