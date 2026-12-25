@@ -14,6 +14,7 @@ jobs:
     strategy:
       matrix:
         npgsql: ['10.0.4', '11.0.0']
+        postgres: ['15.20', '19.0']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -22,3 +23,5 @@ jobs:
             10.0.x
             11.0.x
       - run: dotnet test -c Release -p:NpgsqlVersion=${{ matrix.npgsql }} --logger "console;verbosity=normal"
+        env:
+          POSTGRES_VERSION: ${{ matrix.postgres }}
