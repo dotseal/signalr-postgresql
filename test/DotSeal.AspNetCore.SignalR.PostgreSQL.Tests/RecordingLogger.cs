@@ -4,12 +4,53 @@ namespace DotSeal.AspNetCore.SignalR.PostgreSQL.Tests;
 
 internal sealed class RecordingLogger : ILogger
 {
-    public List<(int Id, LogLevel Level, string Message)> Entries { get; } = [];
+    private readonly Lock _lock = new();
+    private readonly List<(int Id, LogLevel Level, string Message)> _entries = [];
+    private TaskCompletionSource _added = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public IReadOnlyList<(int Id, LogLevel Level, string Message)> Entries
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return [.. _entries];
+            }
+        }
+    }
 
     public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
     public bool IsEnabled(LogLevel logLevel) => true;
 
     public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
-        => Entries.Add((eventId.Id, logLevel, formatter(state, exception)));
+    {
+        lock (_lock)
+        {
+            _entries.Add((eventId.Id, logLevel, formatter(state, exception)));
+            _added.TrySetResult();
+            _added = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+    }
+
+    // Completes when the event has been logged this many times.
+    public async Task WaitForAsync(int id, int count = 1)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        while (true)
+        {
+            Task added;
+            lock (_lock)
+            {
+                if (_entries.Count(entry => entry.Id == id) >= count)
+                {
+                    return;
+                }
+
+                added = _added.Task;
+            }
+
+            await added.WaitAsync(timeout.Token);
+        }
+    }
 }
