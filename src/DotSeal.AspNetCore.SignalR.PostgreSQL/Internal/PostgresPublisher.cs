@@ -17,6 +17,7 @@ internal sealed class PostgresPublisher(NpgsqlDataSource dataSource, PostgresCha
     // Guards the fields below. Nothing else is locked while it is held.
     private readonly Lock _lock = new();
     private readonly Queue<Item> _queue = new();
+    private bool _wake;
     private PostgresCheck? _check;
     private Task? _loop;
     private bool _disposed;
@@ -58,8 +59,18 @@ internal sealed class PostgresPublisher(NpgsqlDataSource dataSource, PostgresCha
         return item.Committed.Task;
     }
 
-    // The check isn't in the queue: it is a mark that the next batch carries first, so it neither waits for the queue nor
-    // fails with it.
+    // The wake and the check aren't in the queue: they are marks that the next batch carries first, so they neither wait
+    // for the queue nor fail with it.
+    public void RequestWake()
+    {
+        lock (_lock)
+        {
+            _wake = true;
+        }
+
+        _signal.Release();
+    }
+
     public void RequestCheck(PostgresCheck check)
     {
         lock (_lock)
@@ -156,6 +167,13 @@ internal sealed class PostgresPublisher(NpgsqlDataSource dataSource, PostgresCha
         var batch = new Batch();
         lock (_lock)
         {
+            if (_wake)
+            {
+                _wake = false;
+                batch.Wake = true;
+                Add(batch, PostgresChannels.Wake, ReadOnlyMemory<byte>.Empty);
+            }
+
             if (_check is not null)
             {
                 batch.Check = _check;
@@ -189,9 +207,10 @@ internal sealed class PostgresPublisher(NpgsqlDataSource dataSource, PostgresCha
         }
         catch (Exception ex)
         {
-            // The mark goes again with the next connection, unless a newer one took its place.
+            // The marks go again with the next connection, unless a newer one took their place.
             lock (_lock)
             {
+                _wake |= batch.Wake;
                 if (batch.Check is { Canceled: false })
                 {
                     _check ??= batch.Check;
@@ -206,6 +225,8 @@ internal sealed class PostgresPublisher(NpgsqlDataSource dataSource, PostgresCha
             throw;
         }
 
+        // Only what this batch carried is done. A wake requested while it was in flight stays for the next one: the
+        // listener can receive this one and go back to waiting before the commit is seen here.
         batch.Check?.Committed.TrySetResult();
         foreach (var item in batch.Items)
         {
@@ -262,6 +283,8 @@ internal sealed class PostgresPublisher(NpgsqlDataSource dataSource, PostgresCha
         public List<string> Payloads { get; } = [];
 
         public List<Item> Items { get; } = [];
+
+        public bool Wake { get; set; }
 
         public PostgresCheck? Check { get; set; }
     }

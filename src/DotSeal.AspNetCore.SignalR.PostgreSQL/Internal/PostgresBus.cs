@@ -20,7 +20,10 @@ internal sealed class PostgresBus : IAsyncDisposable
         _logger = logger;
         var channels = new PostgresChannels(channelPrefix, hubName, serverName, mode);
         Publisher = new PostgresPublisher(dataSource, channels, serverName, mode, timeProvider);
-        Listener = new PostgresListener(dataSource, Publisher, channels, serverName, mode, Deliver, logger, timeProvider);
+        Listener = new PostgresListener(dataSource, Publisher, channels, serverName, mode, Deliver, logger, timeProvider)
+        {
+            IdleTimeout = idleTimeout ?? TimeSpan.FromSeconds(30),
+        };
     }
 
     internal PostgresPublisher Publisher { get; }

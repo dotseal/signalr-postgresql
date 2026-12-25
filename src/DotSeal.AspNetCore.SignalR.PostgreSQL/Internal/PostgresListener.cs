@@ -9,6 +9,7 @@ namespace DotSeal.AspNetCore.SignalR.PostgreSQL.Internal;
 internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPublisher publisher, PostgresChannels channels, string serverName,
     ChannelMode mode, Action<string, PostgresEnvelope> deliver, ILogger logger, TimeProvider timeProvider) : IAsyncDisposable
 {
+    private const int ChannelsPerCommand = 1000;
     private const int CommandTimeoutSeconds = 30;
     private static readonly TimeSpan CheckTimeout = TimeSpan.FromSeconds(30);
 
@@ -20,8 +21,16 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
     // Guards the fields below. The publisher's lock can be taken inside it, never the opposite.
     private readonly Lock _lock = new();
     private readonly Dictionary<string, int> _wanted = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _listening = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _changed = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _inPass = new(StringComparer.Ordinal);
+    private TaskCompletionSource _currentPass = NewSource();
+    private TaskCompletionSource _nextPass = NewSource();
     private TaskCompletionSource _attempt = NewSource();
+    private bool _connected;
     private bool _everConnected;
+    private bool _waiting;
+    private bool _wakeRequested;
     private bool _disposed;
     private Task? _loop;
 
@@ -29,6 +38,12 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
     private readonly HashSet<string> _serversWithOtherMode = new(StringComparer.Ordinal);
     private PostgresCheck? _check;
     private bool _failureLogged;
+
+    // Without a notification for this long, the wait ends and the pass runs, so a wake that can't leave only delays it.
+    internal TimeSpan IdleTimeout { get; init; } = TimeSpan.FromSeconds(30);
+
+    // For tests: runs on the listening connection each time it is about to wait.
+    internal Func<NpgsqlConnection, Task>? BeforeWait { get; set; }
 
     // The first connection. Completes, or fails with the attempt that is running or the next one.
     public Task ConnectAsync()
@@ -55,6 +70,7 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
         lock (_lock)
         {
             _wanted[channel] = _wanted.GetValueOrDefault(channel) + 1;
+            Changed(channel);
         }
     }
 
@@ -67,11 +83,26 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
             {
                 _wanted.Remove(channel);
             }
+
+            Changed(channel);
         }
     }
 
-    // Listening doesn't change after connecting yet.
-    public Task WhenListeningAsync(string logicalChannel) => Task.CompletedTask;
+    // Completes when what is published from then on arrives here. While disconnected there is nothing to wait for:
+    // reconnecting listens to everything that is wanted.
+    public Task WhenListeningAsync(string logicalChannel)
+    {
+        var channel = channels.GetChannel(logicalChannel);
+        lock (_lock)
+        {
+            if (!_connected || !IsWanted(channel) || _listening.Contains(channel))
+            {
+                return Task.CompletedTask;
+            }
+
+            return _inPass.Contains(channel) ? _currentPass.Task : _nextPass.Task;
+        }
+    }
 
     public async ValueTask DisposeAsync()
     {
@@ -92,6 +123,23 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
         _ = _attempt.Task.Exception;
     }
 
+    private bool IsWanted(string channel) => channel == _hubChannel || channel == _serverChannel || _wanted.ContainsKey(channel);
+
+    private void Changed(string channel)
+    {
+        if (IsWanted(channel) == _listening.Contains(channel) && !_inPass.Contains(channel) && !_changed.Contains(channel))
+        {
+            return;
+        }
+
+        _changed.Add(channel);
+        if (_waiting && !_wakeRequested)
+        {
+            _wakeRequested = true;
+            publisher.RequestWake();
+        }
+    }
+
     private async Task RunAsync()
     {
         while (!_stop.IsCancellationRequested)
@@ -105,14 +153,31 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
                 var reassembler = new NotificationReassembler(logger);
                 connection.Notification += (_, e) => OnNotification(reassembler, e.Payload);
 
-                await ListenAsync(connection).ConfigureAwait(false);
-                OnConnected();
+                StartFromNothing();
+
+                // One pass listens to everything wanted by now, so the connection is up. Waiting until nothing changes
+                // could never end while clients keep entering; the loop below takes what arrived meanwhile.
+                await RunPassAsync(connection).ConfigureAwait(false);
+                OnConnected(connection);
                 _check = new PostgresCheck();
                 verification = VerifyAsync(_check, connectionStop.Token);
 
                 while (true)
                 {
-                    await connection.WaitAsync(_stop.Token).ConfigureAwait(false);
+                    while (await RunPassAsync(connection).ConfigureAwait(false))
+                    {
+                    }
+
+                    if (BeforeWait is { } beforeWait)
+                    {
+                        await beforeWait(connection).ConfigureAwait(false);
+                    }
+
+                    await connection.WaitAsync(IdleTimeout, _stop.Token).ConfigureAwait(false);
+                    lock (_lock)
+                    {
+                        _waiting = false;
+                    }
                 }
             }
             catch (Exception ex)
@@ -134,31 +199,95 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
         }
     }
 
-    private async Task ListenAsync(NpgsqlConnection connection)
+    private void StartFromNothing()
     {
-        string[] names;
         lock (_lock)
         {
-            names = [_hubChannel, _serverChannel, .. _wanted.Keys.Where(name => name != _hubChannel && name != _serverChannel)];
+            _listening.Clear();
+            _changed.Clear();
+            _changed.Add(_hubChannel);
+            _changed.Add(_serverChannel);
+            _changed.UnionWith(_wanted.Keys);
         }
-
-        var sql = new StringBuilder();
-        foreach (var name in names)
-        {
-            sql.Append("LISTEN \"").Append(name).Append("\";");
-        }
-
-        using var command = new NpgsqlCommand(sql.ToString(), connection) { CommandTimeout = CommandTimeoutSeconds };
-        await command.ExecuteNonQueryAsync(_stop.Token).ConfigureAwait(false);
     }
 
-    private void OnConnected()
+    // Returns false when nothing changed since the last one; from then on, a change asks for a wake.
+    private async Task<bool> RunPassAsync(NpgsqlConnection connection)
+    {
+        List<string> listen = [];
+        List<string> unlisten = [];
+        TaskCompletionSource pass;
+        lock (_lock)
+        {
+            if (_changed.Count == 0)
+            {
+                _waiting = _connected;
+                return false;
+            }
+
+            _waiting = false;
+            _wakeRequested = false;
+            foreach (var channel in _changed)
+            {
+                if (!IsWanted(channel))
+                {
+                    // Out of the set before the command: whoever wants it again meanwhile waits for the next pass.
+                    if (_listening.Remove(channel))
+                    {
+                        unlisten.Add(channel);
+                    }
+                }
+                else if (!_listening.Contains(channel))
+                {
+                    listen.Add(channel);
+                    _inPass.Add(channel);
+                }
+            }
+
+            _changed.Clear();
+            pass = _currentPass = _nextPass;
+            _nextPass = NewSource();
+        }
+
+        // The hub's and the server's channels come first when reconnecting.
+        listen.Sort((x, y) => IsFixed(y).CompareTo(IsFixed(x)));
+        await ExecuteAsync(connection, "UNLISTEN", unlisten, _stop.Token).ConfigureAwait(false);
+        await ExecuteAsync(connection, "LISTEN", listen, _stop.Token).ConfigureAwait(false);
+
+        lock (_lock)
+        {
+            _listening.UnionWith(listen);
+            _inPass.Clear();
+        }
+
+        pass.TrySetResult();
+        return true;
+    }
+
+    private bool IsFixed(string channel) => channel == _hubChannel || channel == _serverChannel;
+
+    private static async Task ExecuteAsync(NpgsqlConnection connection, string verb, List<string> names, CancellationToken cancellationToken)
+    {
+        foreach (var chunk in names.Chunk(ChannelsPerCommand))
+        {
+            var sql = new StringBuilder();
+            foreach (var name in chunk)
+            {
+                sql.Append(verb).Append(" \"").Append(name).Append("\";");
+            }
+
+            using var command = new NpgsqlCommand(sql.ToString(), connection) { CommandTimeout = CommandTimeoutSeconds };
+            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private void OnConnected(NpgsqlConnection connection)
     {
         bool first;
         lock (_lock)
         {
             first = !_everConnected;
-            _everConnected = true;
+            _connected = _everConnected = true;
         }
 
         _delay.Reset();
@@ -166,6 +295,10 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
         if (first)
         {
             PostgresLog.Connected(logger);
+            if (mode == ChannelMode.Dedicated && connection.PostgreSqlVersion.Major < 19)
+            {
+                PostgresLog.DedicatedOnOlderVersion(logger, connection.PostgreSqlVersion);
+            }
 
             _attempt.TrySetResult();
         }
@@ -181,6 +314,14 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
         bool everConnected;
         lock (_lock)
         {
+            _connected = _waiting = _wakeRequested = false;
+            _inPass.Clear();
+
+            // Whoever was entering enters without waiting, like the ones that were already in.
+            _currentPass.TrySetResult();
+            _nextPass.TrySetResult();
+            _nextPass = NewSource();
+
             attempt = _attempt;
             everConnected = _everConnected;
             if (!everConnected && !_stop.IsCancellationRequested)
