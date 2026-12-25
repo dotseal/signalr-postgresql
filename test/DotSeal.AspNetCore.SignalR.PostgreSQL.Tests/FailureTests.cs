@@ -119,14 +119,19 @@ public abstract class FailureTests(PostgresFixture postgres, ChannelMode mode)
         await using var proxy = postgres.CreateProxy();
         await using var bus = CreateBus(proxy, idleTimeout: TimeSpan.FromSeconds(1));
         await bus.ConnectAsync();
+        var committed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         bus.Bus.Listener.BeforeWait = async connection =>
         {
             bus.Bus.Listener.BeforeWait = null;
             await using var command = new NpgsqlCommand("BEGIN; SELECT 1 / 0", connection);
             await Assert.ThrowsAsync<PostgresException>(() => command.ExecuteNonQueryAsync());
+
+            // The message can arrive before the publisher reads the reply of its batch.
+            await committed.Task.WaitAsync(TestBus.Limit);
             proxy.SilenceOpen();
         };
         await bus.Bus.PublishAsync(["all"], new byte[] { 1 }).WaitAsync(TestBus.Limit);
+        committed.SetResult();
         var abandoned = bus.ListenerProcessId;
 
         await bus.Time.WaitForPendingAsync(ProbeTimeout, count: 2);
