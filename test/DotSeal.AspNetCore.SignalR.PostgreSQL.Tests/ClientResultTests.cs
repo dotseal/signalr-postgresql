@@ -118,7 +118,8 @@ public abstract class ClientResultTests(PostgresFixture postgres, ChannelMode mo
         using var server2 = CreateServer();
         await server1.ConnectAsync();
         using var hold = new Hold();
-        server1.Executed = command => hold.WaitIf(command.IsBatch);
+        // Only the request: the callback of an earlier batch, like the check's, can still be about to run.
+        server1.Executed = command => hold.WaitIf(command.Carries(PostgresChannels.Connection("nobody")));
 
         var result = InvokeAsync(server1, "nobody");
         hold.WaitUntilReached();
@@ -157,7 +158,7 @@ public abstract class ClientResultTests(PostgresFixture postgres, ChannelMode mo
         using var hold = new Hold();
         server1.Executed = command =>
         {
-            if (command.IsBatch && !hold.IsReleased)
+            if (command.Carries(PostgresChannels.Connection(client.Id)) && !hold.IsReleased)
             {
                 hold.WaitIf(true);
                 throw new NpgsqlException("The connection was lost after the commit.");
