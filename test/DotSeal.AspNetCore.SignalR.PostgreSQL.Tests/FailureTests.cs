@@ -257,13 +257,17 @@ public abstract class FailureTests(PostgresFixture postgres, ChannelMode mode)
         int Failures() => bus.Logger.Entries.Count(entry => entry.Id == 26);
     }
 
-    // Each batch would spend the whole timeout again.
-    [Fact]
-    public async Task QueueFailsWithTheBatchThatTimesOut()
+    // Each batch would spend the whole timeout again. On a silent network the connection breaks. Behind the lock that every
+    // NOTIFY needs, Npgsql cancels the batch and the connection stays open.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task QueueFailsWithTheBatchThatTimesOut(bool staysOpen)
     {
         await using var proxy = postgres.CreateProxy();
         await using var bus = CreateBus(proxy, "Command Timeout=1;Timeout=1");
         await bus.ConnectAsync();
+        await using var blocker = staysOpen ? await NotifyLock.TakeAsync(postgres, "queue_" + _prefix) : null;
         using var hold = new ManualResetEventSlim();
         using var reached = new ManualResetEventSlim();
         bus.Executing = command =>
@@ -272,7 +276,10 @@ public abstract class FailureTests(PostgresFixture postgres, ChannelMode mode)
             {
                 reached.Set();
                 hold.Wait(TestBus.Limit);
-                proxy.Silence();
+                if (!staysOpen)
+                {
+                    proxy.Silence();
+                }
             }
         };
 
@@ -290,6 +297,11 @@ public abstract class FailureTests(PostgresFixture postgres, ChannelMode mode)
 
         Assert.Equal(batches, bus.Commands.Count(command => command.IsBatch));
         proxy.Restore();
+        if (blocker is not null)
+        {
+            await blocker.ReleaseAsync();
+        }
+
         await bus.Bus.PublishAsync(["all"], new byte[] { 2 }).WaitAsync(TestBus.Limit);
     }
 
