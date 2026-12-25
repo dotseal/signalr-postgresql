@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/DotSeal.AspNetCore.SignalR.PostgreSQL/DotSeal.AspNetCore.SignalR.PostgreSQL.csproj" />
+  </Folder>
+  <Folder Name="/test/">
+    <Project Path="test/DotSeal.AspNetCore.SignalR.PostgreSQL.Tests/DotSeal.AspNetCore.SignalR.PostgreSQL.Tests.csproj" />
+  </Folder>
+</Solution>
