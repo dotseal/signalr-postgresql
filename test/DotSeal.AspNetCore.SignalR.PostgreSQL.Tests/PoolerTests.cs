@@ -27,7 +27,8 @@ public sealed class PoolerTests(PostgresFixture postgres)
             .WithEnvironment("AUTH_TYPE", "scram-sha-256")
             .WithEnvironment("POOL_MODE", poolMode)
             .WithPortBinding(5432, assignRandomHostPort: true)
-            .WithWaitStrategy(Wait.ForUnixContainer().UntilExternalTcpPortIsAvailable(5432))
+            // Docker accepts on the published port before PgBouncer listens, so the wait is for its own message.
+            .WithWaitStrategy(Wait.ForUnixContainer().UntilMessageIsLogged("process up"))
             .Build();
         await pooler.StartAsync();
         settings.Host = pooler.Hostname;

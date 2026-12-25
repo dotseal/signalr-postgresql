@@ -48,6 +48,9 @@ public abstract class StandbyTests(PostgresFixture postgres, ChannelMode mode) :
         await bus.Logger.WaitForAsync(8);
         await WaitForAsync(() => bus.Logger.Entries.Any(entry => entry.Id == 25),
             () => bus.Bus.PublishAsync(["all"], new byte[] { 2 }));
+
+        // The check alone can restore the publisher, so one more message is sent for the listener to receive.
+        await bus.Bus.PublishAsync(["all"], new byte[] { 2 }).WaitAsync(TestBus.Limit);
         await received.ReadAsync().AsTask().WaitAsync(TestBus.Limit);
     }
 
