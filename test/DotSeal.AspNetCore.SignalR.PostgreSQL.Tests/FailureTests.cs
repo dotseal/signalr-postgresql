@@ -233,6 +233,9 @@ public abstract class FailureTests(PostgresFixture postgres, ChannelMode mode)
         await using var proxy = postgres.CreateProxy();
         await using var bus = CreateBus(proxy);
         await bus.ConnectAsync();
+
+        // Cut while the publisher still reads the reply of the check, the queue would follow the rules of a batch that failed.
+        await bus.Bus.PublishAsync(["none"], new byte[] { 0 }).WaitAsync(TestBus.Limit);
         bus.Time.HoldDelays = true;
         proxy.Cut();
         await Assert.ThrowsAnyAsync<NpgsqlException>(() => bus.Bus.PublishAsync(["all"], new byte[] { 0 }).WaitAsync(TestBus.Limit));
