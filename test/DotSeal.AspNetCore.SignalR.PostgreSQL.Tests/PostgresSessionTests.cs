@@ -22,4 +22,17 @@ public sealed class PostgresSessionTests
         Assert.Equal((27, LogLevel.Debug), (entry.Id, entry.Level));
         Assert.Same(thrown, Assert.IsType<AggregateException>(entry.Exception).InnerException);
     }
+
+    // Without a database, Npgsql holds the thread that cancels. In the pool, the deadlines of the stop would wait for it.
+    [Fact]
+    public async Task CancellationDoesntHoldAThreadOfThePool()
+    {
+        using var source = new CancellationTokenSource();
+        bool? fromThePool = null;
+        using var registration = source.Token.Register(() => fromThePool = Thread.CurrentThread.IsThreadPoolThread);
+
+        await PostgresSession.CancelAsync(source, new RecordingLogger()).WaitAsync(TestBus.Limit);
+
+        Assert.False(fromThePool);
+    }
 }

@@ -40,11 +40,13 @@ internal sealed class PostgresSession(NpgsqlDataSource dataSource, NpgsqlConnect
     }
 
     // Npgsql does part of the cancellation inside the callbacks, and what they throw has nobody to go to (npgsql/npgsql#6792).
+    // To cancel a command it also opens a connection there, synchronously. Without a database that holds the thread for the whole
+    // Timeout, so it gets one of its own: the deadlines of a server that stops need the threads of the pool.
     public static async Task CancelAsync(CancellationTokenSource source, ILogger logger)
     {
         try
         {
-            await source.CancelAsync().ConfigureAwait(false);
+            await Task.Factory.StartNew(source.Cancel, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
