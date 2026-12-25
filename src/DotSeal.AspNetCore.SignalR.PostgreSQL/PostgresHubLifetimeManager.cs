@@ -64,6 +64,7 @@ public class PostgresHubLifetimeManager<THub> : HubLifetimeManager<THub>, IDispo
         // ToString instead of FullName, which has the assembly version in the name of a generic hub.
         var hubName = typeof(THub).ToString();
         var dataSource = options.Value.DataSource ?? (_ownedDataSource = CreateDataSource(options.Value.ConnectionString!, hubName));
+        PostgresLog.ConnectingToEndpoints(_logger, GetEndpoints(dataSource), _serverName);
 
         _ackHandler = new AckHandler(timeProvider);
         _bus = new PostgresBus(dataSource, options.Value.ChannelPrefix, hubName, _serverName, options.Value.ChannelMode, _logger, timeProvider);
@@ -414,6 +415,15 @@ public class PostgresHubLifetimeManager<THub> : HubLifetimeManager<THub>, IDispo
         var builder = new NpgsqlDataSourceBuilder(connectionString) { Name = $"{ApplicationName}:{hubName}" };
         builder.ConnectionStringBuilder.ApplicationName ??= ApplicationName;
         return builder.Build();
+    }
+
+    // Only hosts and ports, never the connection string.
+    private static string? GetEndpoints(NpgsqlDataSource dataSource)
+    {
+        var settings = new NpgsqlConnectionStringBuilder(dataSource.ConnectionString);
+        return settings.Host is { } hosts
+            ? string.Join(", ", hosts.Split(',').Select(host => host.Contains(':') ? host : $"{host}:{settings.Port}"))
+            : null;
     }
 
     private sealed class PostgresFeature : IPostgresFeature

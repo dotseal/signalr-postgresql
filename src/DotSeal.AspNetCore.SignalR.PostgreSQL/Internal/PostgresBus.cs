@@ -8,6 +8,7 @@ namespace DotSeal.AspNetCore.SignalR.PostgreSQL.Internal;
 internal sealed class PostgresBus : IAsyncDisposable
 {
     private readonly ILogger _logger;
+    private readonly PostgresChannels _channels;
 
     // Guards the queues and keeps the order of the calls in the listener. The listener's lock is taken inside it.
     private readonly Lock _lock = new();
@@ -18,9 +19,9 @@ internal sealed class PostgresBus : IAsyncDisposable
     {
         timeProvider ??= TimeProvider.System;
         _logger = logger;
-        var channels = new PostgresChannels(channelPrefix, hubName, serverName, mode);
-        Publisher = new PostgresPublisher(dataSource, channels, serverName, mode, timeProvider);
-        Listener = new PostgresListener(dataSource, Publisher, channels, serverName, mode, Deliver, logger, timeProvider)
+        _channels = new PostgresChannels(channelPrefix, hubName, serverName, mode);
+        Publisher = new PostgresPublisher(dataSource, _channels, serverName, mode, timeProvider);
+        Listener = new PostgresListener(dataSource, Publisher, _channels, serverName, mode, Deliver, logger, timeProvider)
         {
             IdleTimeout = idleTimeout ?? TimeSpan.FromSeconds(30),
         };
@@ -52,10 +53,18 @@ internal sealed class PostgresBus : IAsyncDisposable
     public Task WhenConnectedAsync() => Listener.WhenConnectedAsync();
 
     public Task PublishAsync(IReadOnlyList<string> channels, ReadOnlyMemory<byte> content, string? serverName = null)
-        => Publisher.PublishAsync(channels, content, serverName);
+    {
+        foreach (var channel in channels)
+        {
+            Trace(PostgresLog.PublishToChannel, channel, serverName);
+        }
+
+        return Publisher.PublishAsync(channels, content, serverName);
+    }
 
     public void Subscribe(string channel, Func<PostgresEnvelope, Task> handler)
     {
+        Trace(PostgresLog.Subscribing, channel);
         lock (_lock)
         {
             _queues.Add(channel, new PostgresMessageQueue(handler, _logger));
@@ -65,6 +74,7 @@ internal sealed class PostgresBus : IAsyncDisposable
 
     public void Unsubscribe(string channel)
     {
+        Trace(PostgresLog.Unsubscribe, channel);
         lock (_lock)
         {
             if (_queues.Remove(channel, out var queue))
@@ -98,8 +108,18 @@ internal sealed class PostgresBus : IAsyncDisposable
         {
             if (_queues.TryGetValue(channel, out var queue))
             {
+                Trace(PostgresLog.ReceivedFromChannel, channel);
                 queue.Add(message);
             }
+        }
+    }
+
+    // The PostgreSQL channel, which hashes the names of users and groups: they can be personal data.
+    private void Trace(Action<ILogger, string> log, string channel, string? serverName = null)
+    {
+        if (_logger.IsEnabled(LogLevel.Trace))
+        {
+            log(_logger, _channels.GetChannel(channel, serverName));
         }
     }
 }
