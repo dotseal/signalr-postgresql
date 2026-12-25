@@ -1,5 +1,5 @@
-using Microsoft.Extensions.Logging;
 using DotSeal.AspNetCore.SignalR.PostgreSQL.Internal;
+using Microsoft.Extensions.Logging;
 using Xunit;
 
 namespace DotSeal.AspNetCore.SignalR.PostgreSQL.Tests;
