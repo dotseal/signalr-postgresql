@@ -7,7 +7,7 @@ namespace DotSeal.AspNetCore.SignalR.PostgreSQL.Internal;
 // Sends one batch at a time, in order of arrival, over a connection of its own: one command, one transaction, with
 // everything that arrived while the previous batch ran.
 internal sealed class PostgresPublisher(NpgsqlDataSource dataSource, PostgresChannels channels, string serverName, ChannelMode mode,
-    ILogger logger, TimeProvider timeProvider) : IAsyncDisposable
+    ILogger logger, TimeProvider timeProvider)
 {
     private const int MaxBatchLength = 1024 * 1024;
     private const int DefaultBatchTimeoutSeconds = 30;
@@ -24,6 +24,7 @@ internal sealed class PostgresPublisher(NpgsqlDataSource dataSource, PostgresCha
     private bool _wake;
     private PostgresCheck? _check;
     private Task? _loop;
+    private bool _completed;
     private bool _disposed;
 
     // Used only by the loop.
@@ -46,17 +47,18 @@ internal sealed class PostgresPublisher(NpgsqlDataSource dataSource, PostgresCha
     }
 
     // Completes when the batch that carries the message commits. The server is the destination of an answer.
-    public Task PublishAsync(IReadOnlyList<string> logicalChannels, ReadOnlyMemory<byte> content, string? destinationServer = null)
+    public Task PublishAsync(IReadOnlyList<string> logicalChannels, ReadOnlyMemory<byte> content, string? destinationServer = null,
+        PostgresReceiptRequest? receipt = null)
     {
         var item = new Item(timeProvider.GetTimestamp());
         foreach (var (channel, destinations) in channels.GroupByChannel(logicalChannels, destinationServer))
         {
-            Add(item, channel, destinations, content);
+            Add(item, channel, destinations, content, receipt);
         }
 
         lock (_lock)
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
+            ObjectDisposedException.ThrowIf(_completed, this);
 
             // Nothing to send, as with an empty list of users: a batch with no channel would never complete it.
             if (item.Channels.Count == 0)
@@ -104,24 +106,46 @@ internal sealed class PostgresPublisher(NpgsqlDataSource dataSource, PostgresCha
         }
     }
 
-    public async ValueTask DisposeAsync()
+    // Sends what is in the queue until the deadline, and what is left fails. The batch in flight isn't cut: it can still
+    // commit, so whoever is in it gets its own result, even after this returns.
+    public async Task StopAsync(Task deadline)
     {
-        Task? loop;
+        Task loop;
+        bool empty;
+        lock (_lock)
+        {
+            _completed = true;
+            loop = _loop ?? Task.CompletedTask;
+            empty = _queue.Count == 0;
+        }
+
+        if (!empty)
+        {
+            await Task.WhenAny(loop, deadline).ConfigureAwait(false);
+        }
+
+        Item[] left;
         lock (_lock)
         {
             _disposed = true;
-            loop = _loop;
+            left = [.. _queue];
+            _queue.Clear();
         }
 
-        await _stop.CancelAsync().ConfigureAwait(false);
-        if (loop is not null)
+        foreach (var item in left)
         {
-            await loop.ConfigureAwait(false);
+            item.Committed.TrySetException(new ObjectDisposedException(GetType().FullName));
         }
 
-        while (_queue.TryDequeue(out var item))
+        _ = PostgresSession.CancelAsync(_stop, logger);
+        await Task.WhenAny(loop, deadline).ConfigureAwait(false);
+    }
+
+    private bool IsFinished()
+    {
+        lock (_lock)
         {
-            item.Committed.TrySetException(new ObjectDisposedException(nameof(PostgresPublisher)));
+            return _disposed || (_completed && _queue.Count == 0);
         }
     }
 
@@ -149,23 +173,28 @@ internal sealed class PostgresPublisher(NpgsqlDataSource dataSource, PostgresCha
 
     private async Task RunAsync()
     {
-        while (!_stop.IsCancellationRequested)
+        while (!IsFinished())
         {
             PostgresSession? session = null;
             var confirmed = false;
             var probing = false;
-            Exception failure;
+            Exception? failure = null;
             try
             {
                 var connection = await dataSource.OpenConnectionAsync(_stop.Token).ConfigureAwait(false);
                 session = new PostgresSession(dataSource, connection, listens: false, timeProvider);
-                while (true)
+                while (!IsFinished())
                 {
                     while (TakeBatch() is { } batch)
                     {
                         await SendAsync(connection, batch).ConfigureAwait(false);
                         confirmed = true;
                         OnConfirmed();
+                    }
+
+                    if (IsFinished())
+                    {
+                        break;
                     }
 
                     BeforeWait?.Invoke();
@@ -182,19 +211,28 @@ internal sealed class PostgresPublisher(NpgsqlDataSource dataSource, PostgresCha
                 failure = ex;
             }
 
-            if (session is not null)
+            // Only the stop cancels, and never a batch.
+            if (failure is OperationCanceledException)
             {
-                await session.ReleaseAsync(failed: !_stop.IsCancellationRequested).ConfigureAwait(false);
+                failure = null;
             }
 
-            if (!_stop.IsCancellationRequested)
+            if (session is not null)
+            {
+                await session.ReleaseAsync(failed: failure is not null).ConfigureAwait(false);
+            }
+
+            if (failure is not null)
             {
                 OnFailed(failure, idle: probing);
                 if (!probing)
                 {
                     FailQueue(failure, opened: session is not null, confirmed);
                 }
+            }
 
+            if (!IsFinished())
+            {
                 await _delay.WaitAsync(_stop.Token).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             }
         }
@@ -256,12 +294,6 @@ internal sealed class PostgresPublisher(NpgsqlDataSource dataSource, PostgresCha
         {
             _signaled = _signal.CurrentCount > 0;
 
-            // What is left when it stops was never sent, and DisposeAsync tells whoever is waiting.
-            if (_disposed)
-            {
-                return null;
-            }
-
             if (_wake)
             {
                 _wake = false;
@@ -304,7 +336,7 @@ internal sealed class PostgresPublisher(NpgsqlDataSource dataSource, PostgresCha
 
             command.Parameters.Add(new NpgsqlParameter<string[]> { TypedValue = [.. batch.Channels] });
             command.Parameters.Add(new NpgsqlParameter<string[]> { TypedValue = [.. batch.Payloads] });
-            await command.ExecuteNonQueryAsync(_stop.Token).ConfigureAwait(false);
+            await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -335,9 +367,9 @@ internal sealed class PostgresPublisher(NpgsqlDataSource dataSource, PostgresCha
         }
     }
 
-    private void Add(Item item, string channel, IReadOnlyList<string> destinations, ReadOnlyMemory<byte> content)
+    private void Add(Item item, string channel, IReadOnlyList<string> destinations, ReadOnlyMemory<byte> content, PostgresReceiptRequest? receipt)
     {
-        foreach (var payload in Split(destinations, content))
+        foreach (var payload in Split(destinations, content, receipt))
         {
             item.Channels.Add(channel);
             item.Payloads.Add(payload);
@@ -351,8 +383,8 @@ internal sealed class PostgresPublisher(NpgsqlDataSource dataSource, PostgresCha
         batch.Payloads.Add(Split([logicalChannel], content)[0]);
     }
 
-    private IReadOnlyList<string> Split(IReadOnlyList<string> destinations, ReadOnlyMemory<byte> content)
-        => NotificationFormat.Split(new PostgresEnvelope(destinations, content).Write(), Interlocked.Increment(ref _lastId));
+    private IReadOnlyList<string> Split(IReadOnlyList<string> destinations, ReadOnlyMemory<byte> content, PostgresReceiptRequest? receipt = null)
+        => NotificationFormat.Split(new PostgresEnvelope(destinations, content, receipt).Write(), Interlocked.Increment(ref _lastId));
 
     private sealed class Item(long enqueued)
     {

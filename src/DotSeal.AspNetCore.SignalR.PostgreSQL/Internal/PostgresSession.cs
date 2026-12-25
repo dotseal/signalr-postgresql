@@ -1,4 +1,5 @@
 using System.Data;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 
 namespace DotSeal.AspNetCore.SignalR.PostgreSQL.Internal;
@@ -35,6 +36,19 @@ internal sealed class PostgresSession(NpgsqlDataSource dataSource, NpgsqlConnect
         {
             // The deadline can expire together with the answer.
             await execution.ConfigureAwait(false);
+        }
+    }
+
+    // Npgsql does part of the cancellation inside the callbacks, and what they throw has nobody to go to (npgsql/npgsql#6792).
+    public static async Task CancelAsync(CancellationTokenSource source, ILogger logger)
+    {
+        try
+        {
+            await source.CancelAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            PostgresLog.CancellationFailed(logger, ex);
         }
     }
 

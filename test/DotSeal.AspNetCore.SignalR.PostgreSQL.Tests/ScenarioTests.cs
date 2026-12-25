@@ -231,6 +231,53 @@ public abstract class ScenarioTests(HubServers servers) : IAsyncLifetime
         await AssertReceivedAsync((json, 2), (messagePack, 2));
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task ClientReturnsItsResultOrItsError(bool acrossServers, bool messagePack)
+    {
+        var caller = await StartAsync(servers.FirstUrl);
+        var callee = await StartAsync(acrossServers ? servers.SecondUrl : servers.FirstUrl, messagePack: messagePack);
+        Assert.Equal("echo:hello", await caller.AskAsync(callee.Id, "hello"));
+
+        callee.Answer = _ => throw new InvalidOperationException("no answer today");
+        var error = await Assert.ThrowsAsync<Microsoft.AspNetCore.SignalR.HubException>(() => caller.AskAsync(callee.Id, "hello"));
+        Assert.Contains("no answer today", error.Message);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ClientThatLeavesWithoutAnsweringIsAnError(bool acrossServers)
+    {
+        var caller = await StartAsync(servers.FirstUrl);
+        var callee = await StartAsync(acrossServers ? servers.SecondUrl : servers.FirstUrl);
+        var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var never = new TaskCompletionSource<string>();
+        callee.Answer = _ =>
+        {
+            asked.TrySetResult();
+            return never.Task;
+        };
+        var answer = caller.AskAsync(callee.Id, "hello");
+        await asked.Task.WaitAsync(TestBus.Limit);
+        await callee.DisposeAsync();
+
+        var error = await Assert.ThrowsAsync<Microsoft.AspNetCore.SignalR.HubException>(() => answer);
+        Assert.Contains("disconnected", error.Message);
+        never.TrySetCanceled();
+    }
+
+    [Fact]
+    public async Task ClientReturnsItsResultAfterTheListenersAreLost()
+    {
+        var caller = await StartAsync(servers.FirstUrl);
+        var callee = await StartAsync(servers.SecondUrl);
+        await servers.RestartListenersAsync();
+        Assert.Equal("echo:hello", await caller.AskAsync(callee.Id, "hello"));
+    }
+
     private async Task<ScenarioClient> StartAsync(string url, string? user = null, bool messagePack = false, string path = "/scenario")
     {
         var client = await ScenarioClient.StartAsync(url + path, user, messagePack);

@@ -32,7 +32,8 @@ internal sealed class AckHandler : IDisposable
         {
             if (_disposed)
             {
-                return Task.CompletedTask;
+                // The original returns a completed task, which here would say that the other server answered.
+                return Task.FromCanceled(new CancellationToken(canceled: true));
             }
 
             return _acks.GetOrAdd(id, _ => new AckInfo()).Tcs.Task;

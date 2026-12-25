@@ -103,7 +103,7 @@ public abstract class PostgresBusTests(PostgresFixture postgres, ChannelMode mod
     }
 
     [Fact]
-    public async Task MessageStillInTheQueueWhenDisposedFails()
+    public async Task MessageStillInTheQueueAtTheDeadlineFails()
     {
         await using var bus = CreateBus();
         using var hold = new ManualResetEventSlim();
@@ -118,7 +118,7 @@ public abstract class PostgresBusTests(PostgresFixture postgres, ChannelMode mod
         var inFlight = bus.Bus.PublishAsync(["all"], new byte[] { 1 });
         Assert.True(reached.Wait(TestBus.Limit));
         var queued = bus.Bus.PublishAsync(["all"], new byte[] { 2 });
-        var disposed = bus.Bus.Publisher.DisposeAsync().AsTask();
+        var disposed = bus.Bus.Publisher.StopAsync(deadline: Task.CompletedTask);
         hold.Set();
 
         await disposed.WaitAsync(TestBus.Limit);
@@ -293,13 +293,21 @@ public abstract class PostgresBusTests(PostgresFixture postgres, ChannelMode mod
         var logger = new RecordingLogger();
         var server = Guid.NewGuid().ToString("N");
         var channels = new PostgresChannels(_prefix, "TestHub", server, mode);
-        await using var publisher = new PostgresPublisher(there, channels, server, mode, logger, time);
-        await using var listener = new PostgresListener(here, publisher, channels, server, mode, (_, _) => { }, logger, time);
+        var publisher = new PostgresPublisher(there, channels, server, mode, logger, time);
+        var listener = new PostgresListener(here, publisher, channels, server, mode, (_, _) => { }, logger, time);
+        try
+        {
+            await listener.ConnectAsync().WaitAsync(TestBus.Limit);
+            publisher.Start();
 
-        await listener.ConnectAsync().WaitAsync(TestBus.Limit);
-        publisher.Start();
-
-        await time.FireUntilAsync(TimeSpan.FromSeconds(30), () => logger.Entries.Any(entry => entry.Id == 19));
+            await time.FireUntilAsync(TimeSpan.FromSeconds(30), () => logger.Entries.Any(entry => entry.Id == 19));
+        }
+        finally
+        {
+            var deadline = Task.Delay(TestBus.Limit);
+            await listener.StopAsync(deadline);
+            await publisher.StopAsync(deadline);
+        }
     }
 
     [Fact]

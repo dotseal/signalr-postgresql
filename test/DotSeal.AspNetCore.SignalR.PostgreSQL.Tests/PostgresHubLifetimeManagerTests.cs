@@ -12,10 +12,10 @@ using Xunit;
 
 namespace DotSeal.AspNetCore.SignalR.PostgreSQL.Tests;
 
-[Collection(PostgresCollection.Name)]
+[Collection(DedicatedSpecificationCollection.Name)]
 public class DedicatedPostgresHubLifetimeManagerTests(PostgresFixture postgres) : PostgresHubLifetimeManagerTests(postgres, ChannelMode.Dedicated);
 
-[Collection(PostgresCollection.Name)]
+[Collection(SharedSpecificationCollection.Name)]
 public class SharedPostgresHubLifetimeManagerTests(PostgresFixture postgres) : PostgresHubLifetimeManagerTests(postgres, ChannelMode.Shared);
 
 // The backplane is a channel prefix in the database that all tests share.
@@ -80,7 +80,7 @@ public abstract class PostgresHubLifetimeManagerTests(PostgresFixture postgres, 
 
         // It connects by itself, and only the channels of the server are left.
         await server.ConnectAsync();
-        Assert.Equal(["ack", "all", "groups"], server.Manager.Bus.Subscriptions.Order());
+        Assert.Equal(["ack", "all", "groups", "return"], server.Manager.Bus.Subscriptions.Order());
     }
 
     [Fact]
@@ -127,10 +127,10 @@ public abstract class PostgresHubLifetimeManagerTests(PostgresFixture postgres, 
         await server.EnterAsync(client);
         await server.Manager.AddToGroupAsync(client.Id, "group1").WaitAsync(TestBus.Limit);
         await server.Manager.AddToGroupAsync(client.Id, "group2").WaitAsync(TestBus.Limit);
-        Assert.Equal(7, server.Manager.Bus.Subscriptions.Count);
+        Assert.Equal(8, server.Manager.Bus.Subscriptions.Count);
 
         await server.Manager.OnDisconnectedAsync(client.HubConnection).WaitAsync(TestBus.Limit);
-        Assert.Equal(["ack", "all", "groups"], server.Manager.Bus.Subscriptions.Order());
+        Assert.Equal(["ack", "all", "groups", "return"], server.Manager.Bus.Subscriptions.Order());
     }
 
     public override string CreateBackplane() => Guid.NewGuid().ToString("N");
@@ -155,51 +155,4 @@ public abstract class PostgresHubLifetimeManagerTests(PostgresFixture postgres, 
 
         GC.SuppressFinalize(this);
     }
-
-    // Client results aren't implemented yet. The specification has no way to leave tests out, so these hide them.
-#pragma warning disable xUnit1024 // Test methods cannot have overloads
-    private const string ClientResults = "Client results are not implemented yet.";
-
-    [Fact(Skip = ClientResults)]
-    public new Task CanProcessClientReturnResult() => Task.CompletedTask;
-
-    [Fact(Skip = ClientResults)]
-    public new Task CanProcessClientReturnErrorResult() => Task.CompletedTask;
-
-    [Fact(Skip = ClientResults)]
-    public new Task ExceptionWhenIncorrectClientCompletesClientResult() => Task.CompletedTask;
-
-    [Fact(Skip = ClientResults)]
-    public new Task ConnectionIDNotPresentWhenInvokingClientResult() => Task.CompletedTask;
-
-    [Fact(Skip = ClientResults)]
-    public new Task InvokesForMultipleClientsDoNotCollide() => Task.CompletedTask;
-
-    [Fact(Skip = ClientResults)]
-    public new Task ClientDisconnectsWithoutCompletingClientResult() => Task.CompletedTask;
-
-    [Fact(Skip = ClientResults)]
-    public new Task CanCancelClientResult() => Task.CompletedTask;
-
-    [Fact(Skip = ClientResults)]
-    public new Task CanProcessClientReturnResultAcrossServers() => Task.CompletedTask;
-
-    [Fact(Skip = ClientResults)]
-    public new Task CanProcessClientReturnErrorResultAcrossServers() => Task.CompletedTask;
-
-    [Fact(Skip = ClientResults)]
-    public new Task ConnectionIDNotPresentMultiServerWhenInvokingClientResult() => Task.CompletedTask;
-
-    [Fact(Skip = ClientResults)]
-    public new Task ClientDisconnectsWithoutCompletingClientResultOnSecondServer() => Task.CompletedTask;
-
-    [Fact(Skip = ClientResults)]
-    public new Task InvocationsFromDifferentServersUseUniqueIDs() => Task.CompletedTask;
-
-    [Fact(Skip = ClientResults)]
-    public new Task ConnectionDoesNotExist_FailsInvokeConnectionAsync() => Task.CompletedTask;
-
-    [Fact(Skip = ClientResults)]
-    public new Task ClientReturnResultAcrossServersWithWrongReturnedTypeErrors() => Task.CompletedTask;
-#pragma warning restore xUnit1024
 }

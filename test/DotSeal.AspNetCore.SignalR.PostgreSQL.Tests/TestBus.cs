@@ -10,10 +10,10 @@ internal sealed class TestBus : IAsyncDisposable
 {
     private const string HubName = "TestHub";
 
-    public TestBus(PostgresFixture postgres, string prefix, ChannelMode mode, TimeSpan? idleTimeout = null, bool manualTime = false,
+    public TestBus(PostgresFixture? postgres, string prefix, ChannelMode mode, TimeSpan? idleTimeout = null, bool manualTime = false,
         string? connectionString = null)
     {
-        DataSource = Tap.CreateDataSource(connectionString ?? postgres.ConnectionString);
+        DataSource = Tap.CreateDataSource(connectionString ?? postgres!.ConnectionString);
         Channels = new PostgresChannels(prefix, HubName, ServerName, mode);
         Tap.Executing = OnExecuting;
         Tap.Executed = command => Executed?.Invoke(command);
@@ -64,9 +64,18 @@ internal sealed class TestBus : IAsyncDisposable
 
     public static readonly TimeSpan Limit = TimeSpan.FromSeconds(20);
 
+    public static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        using var limit = new CancellationTokenSource(Limit);
+        while (!condition())
+        {
+            await Task.Delay(5, limit.Token);
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
-        await Bus.DisposeAsync();
+        await Time.ExpireStopAsync(Bus.DisposeAsync().AsTask());
         await DataSource.DisposeAsync();
         Tap.Dispose();
     }

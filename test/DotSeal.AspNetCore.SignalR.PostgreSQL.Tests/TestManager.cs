@@ -11,7 +11,7 @@ namespace DotSeal.AspNetCore.SignalR.PostgreSQL.Tests;
 internal sealed class TestManager : IDisposable
 {
     public TestManager(PostgresFixture postgres, string prefix, ChannelMode mode, bool manualTime = false, IHubProtocol? jsonProtocol = null,
-        Action<CommandTap.Command>? executing = null)
+        Action<CommandTap.Command>? executing = null, string? connectionString = null)
     {
         Executing = executing;
         Tap.Executing = command =>
@@ -20,7 +20,7 @@ internal sealed class TestManager : IDisposable
             Executing?.Invoke(command);
         };
         Tap.Executed = command => Executed?.Invoke(command);
-        DataSource = Tap.CreateDataSource(postgres.ConnectionString);
+        DataSource = Tap.CreateDataSource(connectionString ?? postgres.ConnectionString);
         Manager = new PostgresHubLifetimeManager<Hub>(
             Logger,
             Options.Create(new PostgresOptions { DataSource = DataSource, ChannelPrefix = prefix, ChannelMode = mode }),
@@ -46,6 +46,8 @@ internal sealed class TestManager : IDisposable
 
     public Action<CommandTap.Command>? Executed { get; set; }
 
+    public string ServerName => Logger.Entries.First(entry => entry.Id == 1).Message[^32..];
+
     public int ListenerProcessId => Commands.Last(command => command.IsListen).ProcessId;
 
     public int ListenCommands => Commands.Count(command => command.Text.Contains("LISTEN", StringComparison.Ordinal));
@@ -59,11 +61,18 @@ internal sealed class TestManager : IDisposable
         await Logger.WaitForAsync(20);
     }
 
+    // Until this many acks and results have arrived here.
+    public Task WaitForAnswersAsync(int count)
+        => TestBus.WaitUntilAsync(() => Logger.Entries.Count(entry => entry.Id == 4 && entry.Message.Contains(":" + ServerName, StringComparison.Ordinal)) >= count);
+
     public Task EnterAsync(TestClient client) => Manager.OnConnectedAsync(client.HubConnection).WaitAsync(TestBus.Limit);
+
+    // Dispose blocks, so a test that does something meanwhile needs another thread for it.
+    public Task StopAsync() => Task.Factory.StartNew(Manager.Dispose, TaskCreationOptions.LongRunning);
 
     public void Dispose()
     {
-        Manager.Dispose();
+        Time.ExpireStopAsync(StopAsync()).GetAwaiter().GetResult();
         DataSource.Dispose();
         Tap.Dispose();
     }

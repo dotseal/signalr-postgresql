@@ -18,7 +18,17 @@ public sealed class DedicatedHubServers(PostgresFixture postgres) : HubServers(p
 public sealed class SharedHubServers(PostgresFixture postgres) : HubServers(postgres, ChannelMode.Shared);
 
 // Two applications with Kestrel, registered with AddPostgres and a connection string, the way an application does it.
-public abstract class HubServers(PostgresFixture postgres, ChannelMode mode) : HubServerPair(postgres.ConnectionString, mode);
+public abstract class HubServers(PostgresFixture postgres, ChannelMode mode) : HubServerPair(postgres.ConnectionString, mode)
+{
+    // The tests of this collection run one at a time, so the sessions that listen are of these servers.
+    // Two servers with four hubs each. Ends when all of them listen again.
+    public async Task RestartListenersAsync()
+    {
+        const string Listening = "FROM pg_stat_activity WHERE state = 'idle' AND (query LIKE 'LISTEN%' OR query LIKE 'UNLISTEN \"%')";
+        await postgres.ExecuteAsync($"SELECT pg_terminate_backend(pid, 10000) {Listening}");
+        await postgres.WaitForAsync($"SELECT count(*) = 8 {Listening}");
+    }
+}
 
 public class HubServerPair(string connectionString, ChannelMode mode) : IAsyncLifetime
 {
@@ -104,7 +114,10 @@ internal sealed class ScenarioClient : IAsyncDisposable
 
         _connection = builder.Build();
         _connection.On<string>("Message", message => _messages.Writer.TryWrite(message));
+        _connection.On<string, string>("Question", message => Answer(message));
     }
+
+    public Func<string, Task<string>> Answer { get; set; } = message => Task.FromResult("echo:" + message);
 
     public string Id => _connection.ConnectionId!;
 
@@ -119,6 +132,8 @@ internal sealed class ScenarioClient : IAsyncDisposable
     }
 
     public Task CallAsync(string method, params object?[] arguments) => _connection.InvokeCoreAsync(method, arguments).WaitAsync(TestBus.Limit);
+
+    public Task<string> AskAsync(string connectionId, string message) => _connection.InvokeAsync<string>("Ask", connectionId, message).WaitAsync(TestBus.Limit);
 
     public Task<string> ReadAsync() => _messages.Reader.ReadAsync().AsTask().WaitAsync(TestBus.Limit);
 

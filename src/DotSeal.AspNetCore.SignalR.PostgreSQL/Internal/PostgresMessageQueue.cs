@@ -18,9 +18,14 @@ internal sealed class PostgresMessageQueue
         _logger = logger;
         using (ExecutionContext.SuppressFlow())
         {
-            _ = Task.Run(RunAsync);
+            Completion = Task.Run(RunAsync);
         }
     }
+
+    public Action<PostgresEnvelope>? Accepting { get; init; }
+
+    // Ends after the last message that was in the queue when it was completed.
+    public Task Completion { get; }
 
     public void Add(PostgresEnvelope message) => _messages.Writer.TryWrite(message);
 

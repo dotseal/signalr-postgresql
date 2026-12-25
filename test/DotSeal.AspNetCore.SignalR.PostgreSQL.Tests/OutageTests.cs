@@ -41,7 +41,8 @@ public sealed class OutageFixture : IAsyncLifetime
     }
 }
 
-[CollectionDefinition(Name)]
+// Runs alone: these tests measure real time, and other tests hold threads of the pool that a deadline needs to go on.
+[CollectionDefinition(Name, DisableParallelization = true)]
 public sealed class OutageCollection : ICollectionFixture<OutageFixture>
 {
     public const string Name = "Outage";
@@ -104,6 +105,52 @@ public abstract class OutageTests(OutageFixture postgres, ChannelMode mode)
         await logger.WaitForAsync(8);
         await bus.PublishAsync(["group:a"], new byte[] { 1 }).WaitAsync(TestBus.Limit);
         await received.Task.WaitAsync(TestBus.Limit);
+    }
+
+    // Waiting, in the middle of a probe and reconnecting: the three stop with the database paused, and none waits for it.
+    [Fact]
+    public async Task StoppingWithoutADatabaseTakesFiveSeconds()
+    {
+        var connectionString = postgres.ConnectionString + ";Timeout=5";
+        await using var waiting = new TestBus(null, Guid.NewGuid().ToString("N"), mode, connectionString: connectionString);
+        await using var probing = new TestBus(null, Guid.NewGuid().ToString("N"), mode, TimeSpan.FromSeconds(4), connectionString: connectionString);
+        await using var reconnecting = new TestBus(null, Guid.NewGuid().ToString("N"), mode, TimeSpan.FromMilliseconds(500), connectionString: connectionString);
+        TestBus[] buses = [waiting, probing, reconnecting];
+        foreach (var bus in buses)
+        {
+            await bus.ConnectAsync();
+        }
+
+        var listeners = string.Join(", ", buses.Select(bus => bus.ListenerProcessId));
+        var probes = probing.Commands.Count(command => command.Text == "SELECT 1");
+        await postgres.PauseAsync();
+        try
+        {
+            await reconnecting.Logger.WaitForAsync(9);
+            Assert.True(SpinWait.SpinUntil(() => probing.Commands.Count(command => command.Text == "SELECT 1") > probes, TestBus.Limit));
+            var sent = buses.Select(bus => bus.Bus.PublishAsync(["all"], new byte[] { 1 })).ToArray();
+            var elapsed = await Task.WhenAll(buses.Select(async bus =>
+            {
+                var clock = Stopwatch.StartNew();
+                await Task.Run(() => bus.Bus.DisposeAsync().AsTask()).WaitAsync(TestBus.Limit);
+                return clock.Elapsed;
+            }));
+
+            Assert.All(elapsed, time => Assert.InRange(time, TimeSpan.FromSeconds(4.9), TimeSpan.FromSeconds(5) + Slack));
+        }
+        finally
+        {
+            await postgres.UnpauseAsync();
+        }
+
+        // Nobody reads these sessions anymore, so one that still listened would hold the notification queue.
+        await using var admin = NpgsqlDataSource.Create(postgres.ConnectionString);
+        await using var command = admin.CreateCommand($"SELECT count(*) FROM pg_stat_activity WHERE pid IN ({listeners}) AND query <> 'UNLISTEN *'");
+        using var limit = new CancellationTokenSource(TestBus.Limit);
+        while ((long)(await command.ExecuteScalarAsync(limit.Token))! > 0)
+        {
+            await Task.Delay(20, limit.Token);
+        }
     }
 
     // The scenarios of PostgreSignalR with hubs and clients (see THIRD-PARTY-NOTICES.txt).

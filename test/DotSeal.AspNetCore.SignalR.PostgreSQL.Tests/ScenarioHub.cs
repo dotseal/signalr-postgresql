@@ -35,6 +35,8 @@ public class ScenarioHub : Hub
 
     public Task Join(string connectionId, string group) => Groups.AddToGroupAsync(connectionId, group);
 
+    public Task<string> Ask(string connectionId, string message) => Clients.Client(connectionId).InvokeAsync<string>("Question", message, Context.ConnectionAborted);
+
     public Task Leave(string connectionId, string group) => Groups.RemoveFromGroupAsync(connectionId, group);
 }
 

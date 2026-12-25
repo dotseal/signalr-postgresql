@@ -67,6 +67,10 @@ public abstract class FailureTests(PostgresFixture postgres, ChannelMode mode)
             }
         };
 
+        // The check can arrive before the publisher reads the reply of its batch, and a publisher silenced there is in a
+        // batch, not in a probe. Once this one commits, it has nothing left to read.
+        await bus.Bus.PublishAsync(["none"], new byte[] { 0 }).WaitAsync(TestBus.Limit);
+
         // The listener and the publisher, each with its probe.
         proxy.SilenceOpen(toServer, toClient);
         await bus.Time.WaitForPendingAsync(ProbeTimeout, count: 2);
@@ -115,14 +119,19 @@ public abstract class FailureTests(PostgresFixture postgres, ChannelMode mode)
         await using var proxy = postgres.CreateProxy();
         await using var bus = CreateBus(proxy, idleTimeout: TimeSpan.FromSeconds(1));
         await bus.ConnectAsync();
+        var committed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         bus.Bus.Listener.BeforeWait = async connection =>
         {
             bus.Bus.Listener.BeforeWait = null;
             await using var command = new NpgsqlCommand("BEGIN; SELECT 1 / 0", connection);
             await Assert.ThrowsAsync<PostgresException>(() => command.ExecuteNonQueryAsync());
+
+            // The message can arrive before the publisher reads the reply of its batch.
+            await committed.Task.WaitAsync(TestBus.Limit);
             proxy.SilenceOpen();
         };
         await bus.Bus.PublishAsync(["all"], new byte[] { 1 }).WaitAsync(TestBus.Limit);
+        committed.SetResult();
         var abandoned = bus.ListenerProcessId;
 
         await bus.Time.WaitForPendingAsync(ProbeTimeout, count: 2);
@@ -224,6 +233,9 @@ public abstract class FailureTests(PostgresFixture postgres, ChannelMode mode)
         await using var proxy = postgres.CreateProxy();
         await using var bus = CreateBus(proxy);
         await bus.ConnectAsync();
+
+        // Cut while the publisher still reads the reply of the check, the queue would follow the rules of a batch that failed.
+        await bus.Bus.PublishAsync(["none"], new byte[] { 0 }).WaitAsync(TestBus.Limit);
         bus.Time.HoldDelays = true;
         proxy.Cut();
         await Assert.ThrowsAnyAsync<NpgsqlException>(() => bus.Bus.PublishAsync(["all"], new byte[] { 0 }).WaitAsync(TestBus.Limit));

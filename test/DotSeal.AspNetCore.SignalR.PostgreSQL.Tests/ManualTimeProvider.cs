@@ -133,6 +133,18 @@ internal sealed class ManualTimeProvider : TimeProvider
         }
     }
 
+    // For what stops with this clock: its deadline only expires when someone fires it.
+    public async Task ExpireStopAsync(Task stop)
+    {
+        while (!stop.IsCompleted)
+        {
+            FirePending(MaxDelay);
+            await Task.WhenAny(stop, Task.Delay(5));
+        }
+
+        await stop;
+    }
+
     public void FireDelays() => Fire(timer => timer.DueTime < MaxDelay);
 
     private void Fire(Predicate<ManualTimer> match)

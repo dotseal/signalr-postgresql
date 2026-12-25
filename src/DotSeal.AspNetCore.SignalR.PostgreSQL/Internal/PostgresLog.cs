@@ -36,8 +36,17 @@ internal static partial class PostgresLog
     [LoggerMessage(11, LogLevel.Warning, "Error processing message for internal server message.", EventName = "InternalMessageFailed")]
     public static partial void InternalMessageFailed(ILogger logger, Exception exception);
 
+    [LoggerMessage(12, LogLevel.Error, "Received a client result for protocol {HubProtocol} which is not supported by this server. This likely means you have different versions of your server deployed.", EventName = "MismatchedServers")]
+    public static partial void MismatchedServers(ILogger logger, string hubProtocol);
+
+    [LoggerMessage(13, LogLevel.Error, "Error forwarding client result with ID '{InvocationID}' to server.", EventName = "ErrorForwardingResult")]
+    public static partial void ErrorForwardingResult(ILogger logger, string invocationId, Exception ex);
+
     [LoggerMessage(14, LogLevel.Error, "Error connecting to PostgreSQL.", EventName = "ErrorConnecting")]
     public static partial void ErrorConnecting(ILogger logger, Exception ex);
+
+    [LoggerMessage(15, LogLevel.Warning, "Error parsing client result with protocol {HubProtocol}.", EventName = "ErrorParsingResult")]
+    public static partial void ErrorParsingResult(ILogger logger, string hubProtocol, Exception? ex);
 
     [LoggerMessage(16, LogLevel.Warning, "Discarded an invalid message: {Reason}.", EventName = "MessageDiscarded")]
     public static partial void MessageDiscarded(ILogger logger, string reason);
@@ -71,4 +80,7 @@ internal static partial class PostgresLog
 
     [LoggerMessage(26, LogLevel.Debug, "The connection that publishes to PostgreSQL failed. Trying again with another one.", EventName = "PublishRetryFailed")]
     public static partial void PublishRetryFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(27, LogLevel.Debug, "Canceling the work on a PostgreSQL connection failed.", EventName = "CancellationFailed")]
+    public static partial void CancellationFailed(ILogger logger, Exception exception);
 }

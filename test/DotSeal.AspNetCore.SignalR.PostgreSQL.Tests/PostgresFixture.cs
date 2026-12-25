@@ -84,3 +84,22 @@ public sealed class TopologyCollection : ICollectionFixture<PostgresFixture>
 {
     public const string Name = "Poolers and standbys";
 }
+
+// The specification waits for the real deadline of a receipt three times in each mode.
+[CollectionDefinition(Name)]
+public sealed class DedicatedSpecificationCollection : ICollectionFixture<PostgresFixture>
+{
+    public const string Name = "Specification, Dedicated";
+}
+
+[CollectionDefinition(Name)]
+public sealed class SharedSpecificationCollection : ICollectionFixture<PostgresFixture>
+{
+    public const string Name = "Specification, Shared";
+}
+
+[CollectionDefinition(Name)]
+public sealed class ClientResultCollection : ICollectionFixture<PostgresFixture>
+{
+    public const string Name = "Client results and stopping";
+}
