@@ -298,10 +298,8 @@ public abstract class PostgresBusTests(PostgresFixture postgres, ChannelMode mod
 
         await listener.ConnectAsync().WaitAsync(TestBus.Limit);
         publisher.Start();
-        SpinWait.SpinUntil(() => time.Pending == 1, TestBus.Limit);
-        time.FirePending();
 
-        await logger.WaitForAsync(19);
+        await time.FireUntilAsync(TimeSpan.FromSeconds(30), () => logger.Entries.Any(entry => entry.Id == 19));
     }
 
     [Fact]

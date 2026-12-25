@@ -41,7 +41,7 @@ internal sealed class CommandTap : IDisposable
         {
             var isBatch = command.Parameters.Count == 2;
             var tapped = new Command(command.CommandText, command.Connection!.ProcessID,
-                isBatch ? (string[])command.Parameters[0].Value! : [], isBatch ? (string[])command.Parameters[1].Value! : []);
+                isBatch ? (string[])command.Parameters[0].Value! : [], isBatch ? (string[])command.Parameters[1].Value! : [], command.CommandTimeout);
             activity.SetCustomProperty(Key, (this, tapped));
             Executing?.Invoke(tapped);
         }));
@@ -50,7 +50,7 @@ internal sealed class CommandTap : IDisposable
 
     public void Dispose() => _listener.Dispose();
 
-    internal sealed record Command(string Text, int ProcessId, string[] Channels, string[] Payloads)
+    internal sealed record Command(string Text, int ProcessId, string[] Channels, string[] Payloads, int Timeout)
     {
         public bool IsListen => Text.StartsWith("LISTEN", StringComparison.Ordinal);
 

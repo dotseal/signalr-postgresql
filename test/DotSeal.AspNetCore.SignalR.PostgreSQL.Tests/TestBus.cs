@@ -10,9 +10,10 @@ internal sealed class TestBus : IAsyncDisposable
 {
     private const string HubName = "TestHub";
 
-    public TestBus(PostgresFixture postgres, string prefix, ChannelMode mode, TimeSpan? idleTimeout = null, bool manualTime = false)
+    public TestBus(PostgresFixture postgres, string prefix, ChannelMode mode, TimeSpan? idleTimeout = null, bool manualTime = false,
+        string? connectionString = null)
     {
-        DataSource = Tap.CreateDataSource(postgres.ConnectionString);
+        DataSource = Tap.CreateDataSource(connectionString ?? postgres.ConnectionString);
         Channels = new PostgresChannels(prefix, HubName, ServerName, mode);
         Tap.Executing = OnExecuting;
         Tap.Executed = command => Executed?.Invoke(command);

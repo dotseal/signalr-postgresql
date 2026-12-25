@@ -1,9 +1,11 @@
 namespace DotSeal.AspNetCore.SignalR.PostgreSQL.Tests;
 
-// Records every timer. The short ones, which are the waits between connections, fire at once; the long ones fire when
-// the test says so, and the periodic ones when it advances the clock.
+// Records every timer. The ones under 5 seconds, which are the waits between connections, fire at once; the others, which
+// are deadlines, fire when the test says so, and the periodic ones when it advances the clock.
 internal sealed class ManualTimeProvider : TimeProvider
 {
+    private static readonly TimeSpan MaxDelay = TimeSpan.FromSeconds(5);
+
     private readonly Lock _lock = new();
     private readonly List<TimeSpan> _delays = [];
     private readonly List<ManualTimer> _pending = [];
@@ -13,7 +15,7 @@ internal sealed class ManualTimeProvider : TimeProvider
 
     public override long GetTimestamp() => Interlocked.Read(ref _timestamp);
 
-    // While it is held, a short timer waits for FirePending too: the time between two connections doesn't pass.
+    // While it is held, a short timer waits for FireDelays or FirePending: the time between two connections doesn't pass.
     public bool HoldDelays
     {
         get => Volatile.Read(ref _holdDelays);
@@ -42,9 +44,31 @@ internal sealed class ManualTimeProvider : TimeProvider
         }
     }
 
+    // The waits between connections that HoldDelays is holding.
+    public int HeldDelays
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _pending.Count(timer => timer.DueTime < MaxDelay);
+            }
+        }
+    }
+
+    // Until this many deadlines of this length are running.
+    public async Task WaitForPendingAsync(TimeSpan dueTime, int count = 1)
+    {
+        using var limit = new CancellationTokenSource(TestBus.Limit);
+        while (PendingOf(dueTime) != count)
+        {
+            await Task.Delay(5, limit.Token);
+        }
+    }
+
     public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
     {
-        var timer = new ManualTimer(this, callback, state);
+        var timer = new ManualTimer(this, callback, state, dueTime);
         if (period != Timeout.InfiniteTimeSpan && period != TimeSpan.Zero)
         {
             lock (_lock)
@@ -52,14 +76,23 @@ internal sealed class ManualTimeProvider : TimeProvider
                 _periodic.Add(timer);
             }
         }
-        else if (dueTime <= TimeSpan.FromSeconds(5) && !HoldDelays)
+        else if (dueTime < MaxDelay)
         {
+            var fire = false;
             lock (_lock)
             {
                 _delays.Add(dueTime);
+                fire = !HoldDelays;
+                if (!fire)
+                {
+                    _pending.Add(timer);
+                }
             }
 
-            ThreadPool.QueueUserWorkItem(_ => callback(state));
+            if (fire)
+            {
+                ThreadPool.QueueUserWorkItem(_ => callback(state));
+            }
         }
         else
         {
@@ -87,13 +120,28 @@ internal sealed class ManualTimeProvider : TimeProvider
         }
     }
 
-    public void FirePending()
+    public void FirePending(TimeSpan? dueTime = null) => Fire(timer => dueTime is null || timer.DueTime == dueTime);
+
+    // For a deadline that starts after another of the same length: the timer of the first can still be here when it ends.
+    public async Task FireUntilAsync(TimeSpan dueTime, Func<bool> done)
+    {
+        using var limit = new CancellationTokenSource(TestBus.Limit);
+        while (!done())
+        {
+            FirePending(dueTime);
+            await Task.Delay(5, limit.Token);
+        }
+    }
+
+    public void FireDelays() => Fire(timer => timer.DueTime < MaxDelay);
+
+    private void Fire(Predicate<ManualTimer> match)
     {
         ManualTimer[] timers;
         lock (_lock)
         {
-            timers = [.. _pending];
-            _pending.Clear();
+            timers = [.. _pending.Where(timer => match(timer))];
+            _pending.RemoveAll(timers.Contains);
         }
 
         foreach (var timer in timers)
@@ -102,8 +150,18 @@ internal sealed class ManualTimeProvider : TimeProvider
         }
     }
 
-    private sealed class ManualTimer(ManualTimeProvider owner, TimerCallback callback, object? state) : ITimer
+    private int PendingOf(TimeSpan dueTime)
     {
+        lock (_lock)
+        {
+            return _pending.Count(timer => timer.DueTime == dueTime);
+        }
+    }
+
+    private sealed class ManualTimer(ManualTimeProvider owner, TimerCallback callback, object? state, TimeSpan dueTime) : ITimer
+    {
+        public TimeSpan DueTime => dueTime;
+
         public void Fire() => callback(state);
 
         public bool Change(TimeSpan dueTime, TimeSpan period) => true;
