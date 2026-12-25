@@ -65,6 +65,31 @@ public class ManagerDataSourceTests(PostgresFixture postgres)
         Assert.IsType<PostgresException>(logger.Entries.First(entry => entry.Id == 14).Exception);
     }
 
+    // The same for a connection that worked: losing it is another event, and so is failing to publish.
+    [Fact]
+    public async Task ErrorsOfLostConnectionsInTheLogDontHaveThePassword()
+    {
+        await using var proxy = postgres.CreateProxy();
+        var logger = new RecordingLogger();
+        var secret = new NpgsqlConnectionStringBuilder(postgres.ConnectionString).Password!;
+        await using var dataSource = NpgsqlDataSource.Create(postgres.Through(proxy, "Persist Security Info=true"));
+        Assert.Contains(secret, dataSource.ConnectionString);
+        using var manager = new PostgresHubLifetimeManager<Hub>(logger, Options.Create(new PostgresOptions { DataSource = dataSource }),
+            new TestHubProtocolResolver([]), Options.Create(new HubOptions { SupportedProtocols = [] }), Options.Create(new HubOptions<Hub>()), TimeProvider.System);
+        await logger.WaitForAsync(20);
+
+        proxy.Cut();
+        await Assert.ThrowsAnyAsync<NpgsqlException>(() => manager.SendAllAsync("Hello", []).WaitAsync(TestBus.Limit));
+
+        foreach (var id in (int[])[9, 23, 24, 26])
+        {
+            await logger.WaitForAsync(id);
+            Assert.NotNull(logger.Entries.First(entry => entry.Id == id).Exception);
+        }
+
+        Assert.All(logger.Entries, entry => Assert.DoesNotContain(secret, entry.Message + entry.Exception));
+    }
+
     private static PostgresHubLifetimeManager<Hub> Create(PostgresOptions options)
         => new(NullLogger<PostgresHubLifetimeManager<Hub>>.Instance, Options.Create(options), new TestHubProtocolResolver([]),
             Options.Create(new HubOptions { SupportedProtocols = [] }), Options.Create(new HubOptions<Hub>()));
