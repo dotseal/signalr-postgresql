@@ -136,6 +136,10 @@ public abstract class PostgresBusTests(PostgresFixture postgres, ChannelMode mod
 
         Assert.Equal([1], await received.ReadAsync().AsTask().WaitAsync(TestBus.Limit));
         Assert.Equal([2], await received.ReadAsync().AsTask().WaitAsync(TestBus.Limit));
+
+        // The neighbors can arrive before a listener that gave up has stopped; what is sent afterwards can't.
+        await bus.Bus.PublishAsync(["all"], new byte[] { 3 }).WaitAsync(TestBus.Limit);
+        Assert.Equal([3], await received.ReadAsync().AsTask().WaitAsync(TestBus.Limit));
         Assert.Equal(2, bus.Logger.Entries.Count(entry => entry.Id == 16));
         Assert.DoesNotContain(bus.Logger.Entries, entry => entry.Id == 9);
     }
