@@ -67,6 +67,10 @@ public abstract class FailureTests(PostgresFixture postgres, ChannelMode mode)
             }
         };
 
+        // The check can arrive before the publisher reads the reply of its batch, and a publisher silenced there is in a
+        // batch, not in a probe. Once this one commits, it has nothing left to read.
+        await bus.Bus.PublishAsync(["none"], new byte[] { 0 }).WaitAsync(TestBus.Limit);
+
         // The listener and the publisher, each with its probe.
         proxy.SilenceOpen(toServer, toClient);
         await bus.Time.WaitForPendingAsync(ProbeTimeout, count: 2);
