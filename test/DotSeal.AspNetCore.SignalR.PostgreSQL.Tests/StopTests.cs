@@ -357,6 +357,63 @@ public abstract class StopTests(PostgresFixture postgres, ChannelMode mode)
         await inFlight.WaitAsync(TestBus.Limit);
     }
 
+    // The publisher fails its queue and then the acks are canceled, and a waiter can see the two in either order.
+    [Fact]
+    public async Task GroupRequestsThatNeverLeftFailWithTheErrorOfThePublisher()
+    {
+        using var server = CreateServer(manualTime: true);
+        await server.ConnectAsync();
+        await using var blocker = await NotifyLock.TakeAsync(postgres, "groups_" + _prefix);
+        var inFlight = server.Manager.SendAllAsync("Hello", ["1"]);
+        await TestBus.WaitUntilAsync(() => server.Published(PostgresChannels.All) == 1);
+        var groups = Enumerable.Range(0, 500).Select(i => server.Manager.AddToGroupAsync("nobody", "g" + i)).ToArray();
+
+        // The first ones to see the error keep their threads for a while, so the others find both already there.
+        using var ended = new ManualResetEventSlim();
+        var held = groups.Select(group => group.ContinueWith(_ => ended.Wait(TimeSpan.FromSeconds(1)),
+            CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default)).ToArray();
+        var stop = server.StopAsync().ContinueWith(_ => ended.Set(), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        await server.Time.WaitForPendingAsync(StopTimeout);
+        server.Time.FirePending(StopTimeout);
+        await stop.WaitAsync(TestBus.Limit);
+        await Task.WhenAll(held).WaitAsync(TestBus.Limit);
+
+        Assert.Equal(0, groups.Count(group => group.IsCanceled));
+        Assert.All(groups, group => Assert.IsType<ObjectDisposedException>(group.Exception?.InnerException));
+        await blocker.ReleaseAsync();
+        await inFlight.WaitAsync(TestBus.Limit);
+    }
+
+    // Anyone connected to the database can send it. With the clock stopped, a stop that still owed its answer would never end.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UnreadableRequestOwesNothing(bool stillInTheQueue)
+    {
+        using var server1 = CreateServer();
+        using var server2 = CreateServer(manualTime: true);
+        using var client = new TestClient(pauseWriterThreshold: stillInTheQueue ? 1 : 32768);
+        await server1.ConnectAsync();
+        await server2.EnterAsync(client);
+        if (stillInTheQueue)
+        {
+            // Nobody reads the client, so its first write never ends and the request stays behind it.
+            await server1.Manager.SendConnectionAsync(client.Id, "Hello", ["first"]);
+        }
+
+        await server1.Manager.Bus.PublishAsync([PostgresChannels.Connection(client.Id)], new byte[] { 0x01 }, new PostgresReceiptRequest(server1.ServerName, 1001));
+        await AfterTheAnswersAsync(server1, server2, client);
+        if (!stillInTheQueue)
+        {
+            await server2.Logger.WaitForAsync(16);
+        }
+
+        Assert.Equal(stillInTheQueue ? 0 : 1, server2.Logger.Entries.Count(entry => entry.Id == 16));
+        await server2.StopAsync().WaitAsync(TestBus.Limit);
+        Assert.Single(server2.Logger.Entries, entry => entry.Id == 16);
+        Assert.Equal(0, server2.Published(PostgresChannels.Return));
+    }
+
     // A session in the pool of the application that still listened would hold the notification queue of the instance.
     [Fact]
     public async Task SessionGoesBackToThePoolWithoutListening()
