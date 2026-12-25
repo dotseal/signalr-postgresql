@@ -205,10 +205,16 @@ internal sealed class PostgresProtocol
         ValidateArraySize(ref reader, 5, "GroupCommand");
 
         var id = reader.ReadInt32();
-        var serverName = reader.ReadString()!;
+        var serverName = ReadRequiredString(ref reader, "server name");
         var action = (GroupAction)reader.ReadByte();
-        var groupName = reader.ReadString()!;
-        var connectionId = reader.ReadString()!;
+        if (!Enum.IsDefined(action))
+        {
+            // Not acknowledged, so the server that asked doesn't take it as done.
+            throw new InvalidDataException($"Unsupported group action '{(byte)action}'.");
+        }
+
+        var groupName = ReadRequiredString(ref reader, "group name");
+        var connectionId = ReadRequiredString(ref reader, "connection ID");
 
         return new PostgresGroupCommand(id, serverName, action, groupName, connectionId);
     }
@@ -266,6 +272,9 @@ internal sealed class PostgresProtocol
         var ros = reader.ReadBytes();
         return new PostgresCompletion(protocolName, new ReadOnlySequence<byte>(ros));
     }
+
+    private static string ReadRequiredString(ref MsgPackReader reader, string name)
+        => reader.ReadString() ?? throw new InvalidDataException($"The {name} is nil.");
 
     private static int ValidateArraySize(ref MsgPackReader reader, int expectedLength, string messageType)
     {

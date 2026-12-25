@@ -6,14 +6,35 @@ namespace DotSeal.AspNetCore.SignalR.PostgreSQL.Internal;
 // The ids 1 to 15 belong to the events ported from the Redis backplane. No event carries message content.
 internal static partial class PostgresLog
 {
+    [LoggerMessage(1, LogLevel.Information, "Connecting to PostgreSQL endpoints: {Endpoints}. Using Server Name: {ServerName}", EventName = "ConnectingToEndpoints")]
+    public static partial void ConnectingToEndpoints(ILogger logger, string? endpoints, string serverName);
+
     [LoggerMessage(2, LogLevel.Information, "Connected to PostgreSQL.", EventName = "Connected")]
     public static partial void Connected(ILogger logger);
+
+    [LoggerMessage(3, LogLevel.Trace, "Subscribing to channel: {Channel}.", EventName = "Subscribing")]
+    public static partial void Subscribing(ILogger logger, string channel);
+
+    [LoggerMessage(4, LogLevel.Trace, "Received message from PostgreSQL channel {Channel}.", EventName = "ReceivedFromChannel")]
+    public static partial void ReceivedFromChannel(ILogger logger, string channel);
+
+    [LoggerMessage(5, LogLevel.Trace, "Publishing message to PostgreSQL channel {Channel}.", EventName = "PublishToChannel")]
+    public static partial void PublishToChannel(ILogger logger, string channel);
+
+    [LoggerMessage(6, LogLevel.Trace, "Unsubscribing from channel: {Channel}.", EventName = "Unsubscribe")]
+    public static partial void Unsubscribe(ILogger logger, string channel);
 
     [LoggerMessage(8, LogLevel.Information, "Connection to PostgreSQL restored.", EventName = "ConnectionRestored")]
     public static partial void ConnectionRestored(ILogger logger);
 
     [LoggerMessage(9, LogLevel.Error, "Connection to PostgreSQL failed.", EventName = "ConnectionFailed")]
     public static partial void ConnectionFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(10, LogLevel.Debug, "Failed writing message.", EventName = "FailedWritingMessage")]
+    public static partial void FailedWritingMessage(ILogger logger, Exception exception);
+
+    [LoggerMessage(11, LogLevel.Warning, "Error processing message for internal server message.", EventName = "InternalMessageFailed")]
+    public static partial void InternalMessageFailed(ILogger logger, Exception exception);
 
     [LoggerMessage(14, LogLevel.Error, "Error connecting to PostgreSQL.", EventName = "ErrorConnecting")]
     public static partial void ErrorConnecting(ILogger logger, Exception ex);

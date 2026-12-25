@@ -5,10 +5,10 @@ namespace DotSeal.AspNetCore.SignalR.PostgreSQL.Tests;
 internal sealed class RecordingLogger : ILogger
 {
     private readonly Lock _lock = new();
-    private readonly List<(int Id, LogLevel Level, string Message)> _entries = [];
+    private readonly List<(int Id, LogLevel Level, string Message, Exception? Exception)> _entries = [];
     private TaskCompletionSource _added = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    public IReadOnlyList<(int Id, LogLevel Level, string Message)> Entries
+    public IReadOnlyList<(int Id, LogLevel Level, string Message, Exception? Exception)> Entries
     {
         get
         {
@@ -27,7 +27,7 @@ internal sealed class RecordingLogger : ILogger
     {
         lock (_lock)
         {
-            _entries.Add((eventId.Id, logLevel, formatter(state, exception)));
+            _entries.Add((eventId.Id, logLevel, formatter(state, exception), exception));
             _added.TrySetResult();
             _added = new(TaskCreationOptions.RunContinuationsAsynchronously);
         }

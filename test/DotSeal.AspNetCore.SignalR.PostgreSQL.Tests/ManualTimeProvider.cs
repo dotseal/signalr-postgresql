@@ -1,12 +1,24 @@
 namespace DotSeal.AspNetCore.SignalR.PostgreSQL.Tests;
 
 // Records every timer. The short ones, which are the waits between connections, fire at once; the long ones fire when
-// the test says so.
+// the test says so, and the periodic ones when it advances the clock.
 internal sealed class ManualTimeProvider : TimeProvider
 {
     private readonly Lock _lock = new();
     private readonly List<TimeSpan> _delays = [];
     private readonly List<ManualTimer> _pending = [];
+    private readonly List<ManualTimer> _periodic = [];
+    private long _timestamp;
+    private bool _holdDelays;
+
+    public override long GetTimestamp() => Interlocked.Read(ref _timestamp);
+
+    // While it is held, a short timer waits for FirePending too: the time between two connections doesn't pass.
+    public bool HoldDelays
+    {
+        get => Volatile.Read(ref _holdDelays);
+        set => Volatile.Write(ref _holdDelays, value);
+    }
 
     public IReadOnlyList<TimeSpan> Delays
     {
@@ -33,7 +45,14 @@ internal sealed class ManualTimeProvider : TimeProvider
     public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
     {
         var timer = new ManualTimer(this, callback, state);
-        if (dueTime <= TimeSpan.FromSeconds(5))
+        if (period != Timeout.InfiniteTimeSpan && period != TimeSpan.Zero)
+        {
+            lock (_lock)
+            {
+                _periodic.Add(timer);
+            }
+        }
+        else if (dueTime <= TimeSpan.FromSeconds(5) && !HoldDelays)
         {
             lock (_lock)
             {
@@ -51,6 +70,21 @@ internal sealed class ManualTimeProvider : TimeProvider
         }
 
         return timer;
+    }
+
+    public void Advance(TimeSpan time)
+    {
+        Interlocked.Add(ref _timestamp, (long)(time.TotalSeconds * TimestampFrequency));
+        ManualTimer[] timers;
+        lock (_lock)
+        {
+            timers = [.. _periodic];
+        }
+
+        foreach (var timer in timers)
+        {
+            timer.Fire();
+        }
     }
 
     public void FirePending()
@@ -79,6 +113,7 @@ internal sealed class ManualTimeProvider : TimeProvider
             lock (owner._lock)
             {
                 owner._pending.Remove(this);
+                owner._periodic.Remove(this);
             }
         }
 

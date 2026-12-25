@@ -35,6 +35,10 @@ internal sealed class PostgresMessageQueue
             {
                 await _handler(message).ConfigureAwait(false);
             }
+            catch (InvalidDataException ex)
+            {
+                PostgresLog.MessageDiscarded(_logger, ex.Message.TrimEnd('.'));
+            }
             catch (Exception ex)
             {
                 PostgresLog.MessageFailed(_logger, ex);

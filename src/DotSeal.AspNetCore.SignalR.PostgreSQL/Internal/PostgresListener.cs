@@ -64,6 +64,16 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
         }
     }
 
+    // For whoever needs an answer, which only arrives while this server listens. While disconnected, takes the result of
+    // the attempt that is running or, between attempts, of the next one.
+    public Task WhenConnectedAsync()
+    {
+        lock (_lock)
+        {
+            return _connected ? Task.CompletedTask : _attempt.Task;
+        }
+    }
+
     public void Add(string logicalChannel)
     {
         var channel = channels.GetChannel(logicalChannel);
@@ -284,8 +294,10 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
     private void OnConnected(NpgsqlConnection connection)
     {
         bool first;
+        TaskCompletionSource attempt;
         lock (_lock)
         {
+            attempt = _attempt;
             first = !_everConnected;
             _connected = _everConnected = true;
         }
@@ -300,12 +312,13 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
                 PostgresLog.DedicatedOnOlderVersion(logger, connection.PostgreSqlVersion);
             }
 
-            _attempt.TrySetResult();
         }
         else
         {
             PostgresLog.ConnectionRestored(logger);
         }
+
+        attempt.TrySetResult();
     }
 
     private void OnDisconnected(Exception exception)
@@ -324,7 +337,9 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
 
             attempt = _attempt;
             everConnected = _everConnected;
-            if (!everConnected && !_stop.IsCancellationRequested)
+
+            // When stopping, whoever waits for the attempt gets its error from DisposeAsync.
+            if (attempt.Task.IsCompleted || !_stop.IsCancellationRequested)
             {
                 _attempt = NewSource();
             }
@@ -341,9 +356,8 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
             return;
         }
 
-        if (!everConnected)
+        if (attempt.TrySetException(exception))
         {
-            attempt.TrySetException(exception);
             _ = attempt.Task.Exception;
         }
 

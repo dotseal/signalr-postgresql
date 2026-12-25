@@ -43,9 +43,9 @@ internal sealed class PostgresChannels
 
     // One group per PostgreSQL channel, in the order each first appears. Repeats are kept: a destination that
     // is listed twice is delivered twice.
-    public IReadOnlyList<(string Channel, IReadOnlyList<string> LogicalChannels)> GroupByChannel(IReadOnlyList<string> logicalChannels)
+    public IReadOnlyList<(string Channel, IReadOnlyList<string> LogicalChannels)> GroupByChannel(IReadOnlyList<string> logicalChannels, string? serverName = null)
         => logicalChannels
-            .GroupBy(logicalChannel => GetChannel(logicalChannel), StringComparer.Ordinal)
+            .GroupBy(logicalChannel => GetChannel(logicalChannel, serverName), StringComparer.Ordinal)
             .Select(group => (group.Key, (IReadOnlyList<string>)group.ToArray()))
             .ToArray();
 
