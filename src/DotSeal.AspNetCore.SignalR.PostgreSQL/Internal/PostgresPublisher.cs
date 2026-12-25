@@ -167,6 +167,12 @@ internal sealed class PostgresPublisher(NpgsqlDataSource dataSource, PostgresCha
         var batch = new Batch();
         lock (_lock)
         {
+            // What is left when it stops was never sent, and DisposeAsync tells whoever is waiting.
+            if (_disposed)
+            {
+                return null;
+            }
+
             if (_wake)
             {
                 _wake = false;

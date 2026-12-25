@@ -83,6 +83,31 @@ public abstract class PostgresBusTests(PostgresFixture postgres, ChannelMode mod
     }
 
     [Fact]
+    public async Task MessageStillInTheQueueWhenDisposedFails()
+    {
+        await using var bus = CreateBus();
+        using var hold = new ManualResetEventSlim();
+        using var reached = new ManualResetEventSlim();
+        bus.Executed = _ =>
+        {
+            reached.Set();
+            hold.Wait(TestBus.Limit);
+        };
+
+        // The first batch committed, but the publisher only sees it after it was told to stop.
+        var inFlight = bus.Bus.PublishAsync(["all"], new byte[] { 1 });
+        Assert.True(reached.Wait(TestBus.Limit));
+        var queued = bus.Bus.PublishAsync(["all"], new byte[] { 2 });
+        var disposed = bus.Bus.Publisher.DisposeAsync().AsTask();
+        hold.Set();
+
+        await disposed.WaitAsync(TestBus.Limit);
+        await inFlight.WaitAsync(TestBus.Limit);
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => queued.WaitAsync(TestBus.Limit));
+        Assert.Single(bus.Commands);
+    }
+
+    [Fact]
     public async Task ListenerReconnectsByItself()
     {
         await using var first = CreateBus();
