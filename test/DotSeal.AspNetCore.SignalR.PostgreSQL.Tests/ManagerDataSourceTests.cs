@@ -45,6 +45,26 @@ public class ManagerDataSourceTests(PostgresFixture postgres)
         Assert.Equal(System.Data.ConnectionState.Open, connection.State);
     }
 
+    // The exception goes to the log with the event, and the logger writes all of it.
+    [Fact]
+    public async Task ConnectionErrorsInTheLogDontHaveThePassword()
+    {
+        var logger = new RecordingLogger();
+        var secret = Guid.NewGuid().ToString("N");
+
+        // With PersistSecurityInfo, the data source gives the password back in its connection string.
+        await using var dataSource = NpgsqlDataSource.Create($"{postgres.ConnectionString};Password={secret};Persist Security Info=true");
+        Assert.Contains(secret, dataSource.ConnectionString);
+        using var manager = new PostgresHubLifetimeManager<Hub>(logger, Options.Create(new PostgresOptions { DataSource = dataSource }),
+            new TestHubProtocolResolver([]), Options.Create(new HubOptions { SupportedProtocols = [] }), Options.Create(new HubOptions<Hub>()), TimeProvider.System);
+
+        // The first failure and the ones after it are different events.
+        await logger.WaitForAsync(14);
+        await logger.WaitForAsync(23);
+        Assert.All(logger.Entries, entry => Assert.DoesNotContain(secret, entry.Message + entry.Exception));
+        Assert.IsType<PostgresException>(logger.Entries.First(entry => entry.Id == 14).Exception);
+    }
+
     private static PostgresHubLifetimeManager<Hub> Create(PostgresOptions options)
         => new(NullLogger<PostgresHubLifetimeManager<Hub>>.Instance, Options.Create(options), new TestHubProtocolResolver([]),
             Options.Create(new HubOptions { SupportedProtocols = [] }), Options.Create(new HubOptions<Hub>()));
