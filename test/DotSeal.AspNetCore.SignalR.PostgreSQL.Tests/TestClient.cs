@@ -16,13 +16,13 @@ internal sealed class TestClient : IDisposable
     private readonly IHubProtocol _protocol = new NewtonsoftJsonHubProtocol();
     private readonly DefaultInvocationBinder _invocationBinder = new();
 
-    public TestClient(string? userIdentifier = null, long pauseWriterThreshold = 32768)
+    public TestClient(string? userIdentifier = null, long pauseWriterThreshold = 32768, string? connectionId = null)
     {
         var options = new PipeOptions(readerScheduler: PipeScheduler.Inline, writerScheduler: PipeScheduler.Inline, useSynchronizationContext: false,
             pauseWriterThreshold: pauseWriterThreshold, resumeWriterThreshold: pauseWriterThreshold / 2);
         var input = new Pipe(options);
         var output = new Pipe(options);
-        Connection = new DefaultConnectionContext(Guid.NewGuid().ToString(), new DuplexPipe(input.Reader, output.Writer), new DuplexPipe(output.Reader, input.Writer));
+        Connection = new DefaultConnectionContext(connectionId ?? Guid.NewGuid().ToString(), new DuplexPipe(input.Reader, output.Writer), new DuplexPipe(output.Reader, input.Writer));
         HubConnection = new HubConnectionContext(Connection, new HubConnectionContextOptions { KeepAliveInterval = TimeSpan.FromSeconds(15) }, NullLoggerFactory.Instance)
         {
             Protocol = new JsonHubProtocol(),

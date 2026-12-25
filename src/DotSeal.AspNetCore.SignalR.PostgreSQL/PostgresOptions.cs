@@ -10,11 +10,19 @@ public class PostgresOptions
     /// <summary>
     /// Gets or sets the connection string. Ignored when <see cref="DataSource"/> is set.
     /// </summary>
+    /// <remarks>
+    /// Each hub creates its own data source from it. If neither this nor <see cref="DataSource"/> is set, the
+    /// <see cref="NpgsqlDataSource"/> registered in the services is used. <c>Timeout=0</c> and multiplexing aren't supported.
+    /// </remarks>
     public string? ConnectionString { get; set; }
 
     /// <summary>
     /// Gets or sets the data source. The caller owns it: the backplane never disposes it.
     /// </summary>
+    /// <remarks>
+    /// The backplane closes the idle connections of the data source when its own connection fails, so prefer one that only
+    /// SignalR uses. <c>Timeout=0</c> and multiplexing aren't supported.
+    /// </remarks>
     public NpgsqlDataSource? DataSource { get; set; }
 
     /// <summary>

@@ -63,7 +63,6 @@ public abstract class StandbyTests(PostgresFixture postgres, ChannelMode mode) :
         var settings = new NpgsqlConnectionStringBuilder(postgres.ConnectionString)
         {
             Host = $"127.0.0.1:{first.Port},127.0.0.1:{second.Port}",
-            Timeout = 2,
             HostRecheckSeconds = 1,
         };
         await using var bus = new TestBus(postgres, _prefix, mode, manualTime: true, connectionString: settings.ConnectionString);

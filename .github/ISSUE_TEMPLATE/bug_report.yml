@@ -1,0 +1,43 @@
+name: Bug report
+description: Something doesn't work as it should.
+body:
+  - type: markdown
+    attributes:
+      value: Remove passwords and connection strings from everything you paste. This issue is public.
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: What happened, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction
+      description: The smallest application that shows the problem, as code or as a link to a repository.
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: The package, .NET, Npgsql, PostgreSQL, and any pooler or managed service.
+      placeholder: 0.1.0, .NET 11.0.1, Npgsql 11.0.0, PostgreSQL 19.0, no pooler
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: ChannelMode
+      options:
+        - Dedicated (default)
+        - Shared
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: The entries of the category DotSeal.AspNetCore.SignalR.PostgreSQL.
+      render: text
