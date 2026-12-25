@@ -41,7 +41,8 @@ public sealed class OutageFixture : IAsyncLifetime
     }
 }
 
-[CollectionDefinition(Name)]
+// Runs alone: these tests measure real time, and other tests hold threads of the pool that a deadline needs to go on.
+[CollectionDefinition(Name, DisableParallelization = true)]
 public sealed class OutageCollection : ICollectionFixture<OutageFixture>
 {
     public const string Name = "Outage";
