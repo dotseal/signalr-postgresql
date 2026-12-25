@@ -411,8 +411,9 @@ public class PostgresHubLifetimeManager<THub> : HubLifetimeManager<THub>, IDispo
     // The time starts at the commit: a slow database doesn't spend the time of whoever answers.
     private async Task WaitForAckAsync(int id, Task ack, Task publish, TimeSpan timeout)
     {
+        // Both can be over by now and seen in either order, as when the server stops: the publisher is looked at anyway.
         // The ack proves the commit, whatever happens to the publishing connection after it.
-        if (await Task.WhenAny(ack, publish).ConfigureAwait(false) == publish)
+        if (await Task.WhenAny(ack, publish).ConfigureAwait(false) == publish || publish.IsCompleted)
         {
             if (publish.IsCompletedSuccessfully)
             {
