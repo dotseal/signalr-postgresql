@@ -7,7 +7,7 @@ namespace DotSeal.AspNetCore.SignalR.PostgreSQL.Internal;
 // Owns the connection that listens. It keeps the channels that are wanted and the ones PostgreSQL confirmed, and each
 // pass takes the second to the first; reconnecting is the same pass from an empty set.
 internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPublisher publisher, PostgresChannels channels, string serverName,
-    ChannelMode mode, Action<string, PostgresEnvelope> deliver, ILogger logger, TimeProvider timeProvider) : IAsyncDisposable
+    ChannelMode mode, Action<string, PostgresEnvelope> deliver, ILogger logger, TimeProvider timeProvider)
 {
     private const int ChannelsPerCommand = 1000;
     private static readonly TimeSpan ListenTimeout = TimeSpan.FromSeconds(30);
@@ -71,6 +71,7 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
     {
         lock (_lock)
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
             return _connected ? Task.CompletedTask : _attempt.Task;
         }
     }
@@ -106,7 +107,7 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
         var channel = channels.GetChannel(logicalChannel);
         lock (_lock)
         {
-            if (!_connected || !IsWanted(channel) || _listening.Contains(channel))
+            if (_disposed || !_connected || !IsWanted(channel) || _listening.Contains(channel))
             {
                 return Task.CompletedTask;
             }
@@ -115,23 +116,28 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
         }
     }
 
-    public async ValueTask DisposeAsync()
+    // From here on nobody waits for this connection, which keeps listening. Whoever was entering enters, and whoever needs
+    // an answer fails without having asked for anything.
+    public void ReleaseWaiters()
     {
-        Task? loop;
         lock (_lock)
         {
             _disposed = true;
-            loop = _loop;
+            _currentPass.TrySetResult();
+            _nextPass.TrySetResult();
+            if (_attempt.TrySetException(new ObjectDisposedException(GetType().FullName)))
+            {
+                _ = _attempt.Task.Exception;
+            }
         }
+    }
 
-        await _stop.CancelAsync().ConfigureAwait(false);
-        if (loop is not null)
-        {
-            await loop.ConfigureAwait(false);
-        }
-
-        _attempt.TrySetException(new ObjectDisposedException(nameof(PostgresListener)));
-        _ = _attempt.Task.Exception;
+    // Past the deadline the loop goes on alone, until the connection stops listening or breaks.
+    public Task StopAsync(Task deadline)
+    {
+        ReleaseWaiters();
+        _ = PostgresSession.CancelAsync(_stop, logger);
+        return Task.WhenAny(_loop ?? Task.CompletedTask, deadline);
     }
 
     private bool IsWanted(string channel) => channel == _hubChannel || channel == _serverChannel || _wanted.ContainsKey(channel);
@@ -156,6 +162,7 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
         while (!_stop.IsCancellationRequested)
         {
             PostgresSession? session = null;
+            Exception failure;
             using var connectionStop = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
             var verification = Task.CompletedTask;
             try
@@ -206,6 +213,7 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
             }
             catch (Exception ex)
             {
+                failure = ex;
                 OnDisconnected(ex);
             }
 
@@ -213,7 +221,7 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
             await verification.ConfigureAwait(false);
             if (session is not null)
             {
-                await session.ReleaseAsync(failed: !_stop.IsCancellationRequested).ConfigureAwait(false);
+                await session.ReleaseAsync(failed: failure is not OperationCanceledException).ConfigureAwait(false);
             }
 
             if (!_stop.IsCancellationRequested)
@@ -350,11 +358,7 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
             attempt = _attempt;
             everConnected = _everConnected;
 
-            // When stopping, whoever waits for the attempt gets its error from DisposeAsync.
-            if (attempt.Task.IsCompleted || !_stop.IsCancellationRequested)
-            {
-                _attempt = NewSource();
-            }
+            _attempt = NewSource();
         }
 
         if (_check is not null)

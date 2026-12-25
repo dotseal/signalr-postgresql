@@ -47,6 +47,9 @@ public class AckHandlerTests
         var ack = acks.CreateAck(1);
         acks.Dispose();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => ack.WaitAsync(TestBus.Limit));
+
+        // A completed one would be a receipt that nobody gave.
+        Assert.True(acks.CreateAck(2).IsCanceled);
     }
 
     // A timer that kept the context would keep alive what its AsyncLocals hold, and run in the caller's transaction.

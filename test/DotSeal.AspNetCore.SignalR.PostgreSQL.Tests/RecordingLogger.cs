@@ -19,12 +19,16 @@ internal sealed class RecordingLogger : ILogger
         }
     }
 
+    // Runs on the thread that logs, which stops there while the test holds it.
+    public Action<int>? Logging { get; set; }
+
     public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
     public bool IsEnabled(LogLevel logLevel) => true;
 
     public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
     {
+        Logging?.Invoke(eventId.Id);
         lock (_lock)
         {
             _entries.Add((eventId.Id, logLevel, formatter(state, exception), exception));

@@ -80,4 +80,7 @@ internal static partial class PostgresLog
 
     [LoggerMessage(26, LogLevel.Debug, "The connection that publishes to PostgreSQL failed. Trying again with another one.", EventName = "PublishRetryFailed")]
     public static partial void PublishRetryFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(27, LogLevel.Debug, "Canceling the work on a PostgreSQL connection failed.", EventName = "CancellationFailed")]
+    public static partial void CancellationFailed(ILogger logger, Exception exception);
 }

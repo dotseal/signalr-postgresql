@@ -75,7 +75,7 @@ internal sealed class TestBus : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        await Bus.DisposeAsync();
+        await Time.ExpireStopAsync(Bus.DisposeAsync().AsTask());
         await DataSource.DisposeAsync();
         Tap.Dispose();
     }

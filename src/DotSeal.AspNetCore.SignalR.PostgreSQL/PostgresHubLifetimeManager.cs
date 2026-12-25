@@ -27,6 +27,7 @@ public class PostgresHubLifetimeManager<THub> : HubLifetimeManager<THub>, IDispo
     private readonly PostgresSubscriptionManager _users = new PostgresSubscriptionManager();
     private readonly ClientResultsManager _clientResultsManager = new();
     private readonly PostgresAnswers _answers = new();
+    private readonly CancellationTokenSource _stopped = new();
     private readonly ILogger _logger;
     private readonly IHubProtocolResolver _hubProtocolResolver;
     private readonly string _serverName = Guid.NewGuid().ToString("N");
@@ -267,7 +268,7 @@ public class PostgresHubLifetimeManager<THub> : HubLifetimeManager<THub>, IDispo
         // ID needs to be unique for each invocation and across servers, we generate a GUID every time, that should provide enough uniqueness guarantees.
         var invocationId = GenerateInvocationId();
 
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, connection?.ConnectionAborted ?? default);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, connection?.ConnectionAborted ?? default, _stopped.Token);
         var task = _clientResultsManager.AddInvocation<T>(connectionId, invocationId, linked.Token);
 
         try
@@ -304,6 +305,9 @@ public class PostgresHubLifetimeManager<THub> : HubLifetimeManager<THub>, IDispo
             {
                 throw new IOException($"Connection '{connectionId}' disconnected.");
             }
+
+            // The same for the end of this server.
+            ObjectDisposedException.ThrowIf(_stopped.IsCancellationRequested, this);
             throw;
         }
     }
@@ -327,7 +331,8 @@ public class PostgresHubLifetimeManager<THub> : HubLifetimeManager<THub>, IDispo
     public void Dispose()
     {
         // The container only knows IDisposable here, and nothing in the bus needs the caller's context.
-        _bus.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        _bus.StopAsync(AnswerEveryoneAsync).GetAwaiter().GetResult();
+        _stopped.Cancel();
         _ackHandler.Dispose();
         _ownedDataSource?.Dispose();
         GC.SuppressFinalize(this);
@@ -393,9 +398,13 @@ public class PostgresHubLifetimeManager<THub> : HubLifetimeManager<THub>, IDispo
         {
             await receipt.ConfigureAwait(false);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (!_stopped.IsCancellationRequested)
         {
             throw new IOException($"Connection '{connectionId}' does not exist.");
+        }
+        catch (OperationCanceledException)
+        {
+            // The result was canceled too, and InvokeConnectionAsync gives its error.
         }
     }
 
@@ -430,6 +439,33 @@ public class PostgresHubLifetimeManager<THub> : HubLifetimeManager<THub>, IDispo
     private static void Observe(Task task)
         => task.ContinueWith(static task => _ = task.Exception, CancellationToken.None,
             TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+
+    // Runs while the server stops, after the listener stopped taking requests.
+    private async Task AnswerEveryoneAsync()
+    {
+        foreach (var request in _answers.Requests)
+        {
+            if (!request.TryClaim())
+            {
+                continue;
+            }
+
+            try
+            {
+                var invocationId = ReadClientRequest(request).InvocationId!;
+                _ = ForwardResultAsync(request, CompletionMessage.WithError(invocationId, "Invocation canceled by the server."));
+            }
+            catch (InvalidDataException ex)
+            {
+                _answers.Remove(request);
+                PostgresLog.MessageDiscarded(_logger, ex.Message.TrimEnd('.'));
+            }
+        }
+
+        // The commands that were already in the queue owe their acks too.
+        await _bus.DrainAsync(PostgresChannels.Groups).ConfigureAwait(false);
+        await _answers.WhenNothingOwedAsync().ConfigureAwait(false);
+    }
 
     private async Task OnAllAsync(PostgresEnvelope envelope)
     {
