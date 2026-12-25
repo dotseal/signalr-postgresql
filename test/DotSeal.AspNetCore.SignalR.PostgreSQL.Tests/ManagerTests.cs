@@ -487,6 +487,10 @@ public abstract class ManagerTests(PostgresFixture postgres, ChannelMode mode)
         await dedicated.Manager.SendAllAsync("Hello", ["all"]);
         Assert.Equal("all", await onShared.ReadTextAsync());
 
+        // The queues of two channels have no order between them, so a second one shows that nothing else came.
+        await dedicated.Manager.SendAllAsync("Hello", ["nothing before"]);
+        Assert.Equal("nothing before", await onShared.ReadTextAsync());
+
         await dedicated.Manager.RemoveFromGroupAsync(onShared.Id, "group2").WaitAsync(TestBus.Limit);
         Assert.DoesNotContain("group:group2", shared.Manager.Bus.Subscriptions);
     }
