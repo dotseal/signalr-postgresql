@@ -6,9 +6,39 @@ namespace DotSeal.AspNetCore.SignalR.PostgreSQL.Internal;
 // The ids 1 to 15 belong to the events ported from the Redis backplane. No event carries message content.
 internal static partial class PostgresLog
 {
+    [LoggerMessage(2, LogLevel.Information, "Connected to PostgreSQL.", EventName = "Connected")]
+    public static partial void Connected(ILogger logger);
+
+    [LoggerMessage(8, LogLevel.Information, "Connection to PostgreSQL restored.", EventName = "ConnectionRestored")]
+    public static partial void ConnectionRestored(ILogger logger);
+
+    [LoggerMessage(9, LogLevel.Error, "Connection to PostgreSQL failed.", EventName = "ConnectionFailed")]
+    public static partial void ConnectionFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(14, LogLevel.Error, "Error connecting to PostgreSQL.", EventName = "ErrorConnecting")]
+    public static partial void ErrorConnecting(ILogger logger, Exception ex);
+
     [LoggerMessage(16, LogLevel.Warning, "Discarded an invalid message: {Reason}.", EventName = "MessageDiscarded")]
     public static partial void MessageDiscarded(ILogger logger, string reason);
 
     [LoggerMessage(17, LogLevel.Warning, "Discarded a message with unsupported format version '{Version}'. This likely means you have different versions of your server deployed.", EventName = "UnknownFormatVersion")]
     public static partial void UnknownFormatVersion(ILogger logger, char version);
+
+    [LoggerMessage(18, LogLevel.Error, "Error processing a message.", EventName = "MessageFailed")]
+    public static partial void MessageFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(19, LogLevel.Error, "This server doesn't receive the notifications it sends, so messages from other servers won't arrive either. The likely cause is a connection pooler in transaction or statement mode. Use a direct connection or session mode for SignalR.", EventName = "CheckNotReceived")]
+    public static partial void CheckNotReceived(ILogger logger);
+
+    [LoggerMessage(20, LogLevel.Debug, "This server receives the notifications it sends.", EventName = "CheckReceived")]
+    public static partial void CheckReceived(ILogger logger);
+
+    [LoggerMessage(21, LogLevel.Warning, "Server {ServerName} uses ChannelMode {Mode}, but this server uses {CurrentMode}. Messages sent to connections, users, or groups will be lost until all servers use the same mode.", EventName = "ChannelModeMismatch")]
+    public static partial void ChannelModeMismatch(ILogger logger, string serverName, ChannelMode mode, ChannelMode currentMode);
+
+    [LoggerMessage(22, LogLevel.Information, "ChannelMode.Dedicated uses more database CPU before PostgreSQL 19, and the cost grows with the number of connections, users, and groups. This server runs PostgreSQL {Version}. If this affects your app, use ChannelMode.Shared on every server.", EventName = "DedicatedOnOlderVersion")]
+    public static partial void DedicatedOnOlderVersion(ILogger logger, Version version);
+
+    [LoggerMessage(23, LogLevel.Debug, "Reconnecting to PostgreSQL failed.", EventName = "ReconnectFailed")]
+    public static partial void ReconnectFailed(ILogger logger, Exception exception);
 }

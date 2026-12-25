@@ -28,7 +28,7 @@ internal sealed class PostgresOptionsSetup(IServiceProvider services) : IPostCon
         }
 
         var connectionString = options.DataSource?.ConnectionString ?? options.ConnectionString;
-        if (string.IsNullOrEmpty(connectionString))
+        if (string.IsNullOrWhiteSpace(connectionString))
         {
             throw Invalid("Set PostgresOptions.ConnectionString or PostgresOptions.DataSource, or register an NpgsqlDataSource.");
         }

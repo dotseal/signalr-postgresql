@@ -114,6 +114,7 @@ public sealed class PostgresOptionsTests
     [Theory]
     [InlineData(null)]
     [InlineData("")]
+    [InlineData("   ")]
     public void RejectsMissingConnection(string? connectionString)
     {
         AssertRejected(NoSource, builder => builder.AddPostgres(o => o.ConnectionString = connectionString));
@@ -128,6 +129,25 @@ public sealed class PostgresOptionsTests
     {
         AssertRejected(message, builder => builder.AddPostgres(connectionString));
         AssertRejectedWhenRegisteredByHand(message, o => o.ConnectionString = connectionString);
+    }
+
+    // The keyword is only refused by Npgsql itself from version 11 on, and its message carries no other value.
+    [Fact]
+    public void MultiplexingOffIsLeftToNpgsql()
+    {
+        var secret = Guid.NewGuid().ToString("N");
+        var connectionString = $"Host=db.invalid;Username=app;Password={secret};Multiplexing=false";
+        using var services = Build(builder => builder.AddPostgres(connectionString));
+
+        if (NpgsqlHasMultiplexing)
+        {
+            AssertManagerIsPostgres(services);
+            return;
+        }
+
+        var exception = Assert.Throws<ArgumentException>(() => services.GetRequiredService<HubLifetimeManager<TestHub>>());
+        Assert.DoesNotContain(secret, exception.ToString());
+        Assert.DoesNotContain("db.invalid", exception.ToString());
     }
 
     [Theory]
