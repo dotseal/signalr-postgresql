@@ -589,7 +589,8 @@ public class PostgresHubLifetimeManager<THub> : HubLifetimeManager<THub>, IDispo
             {
                 _ = ForwardResultAsync(request, completionMessage);
             }
-        }));
+        }
+        ));
 
         // TODO: this isn't great
         tokenRegistration = connection.ConnectionAborted.UnsafeRegister(_ =>
