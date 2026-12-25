@@ -62,6 +62,14 @@ public class DedicatedManagerTests(PostgresFixture postgres) : ManagerTests(post
         await AssertWaitsAsync(() => server.Manager.OnConnectedAsync(client.HubConnection));
         await AssertWaitsAsync(() => server.Manager.AddToGroupAsync(client.Id, "a"));
 
+        // Its connection's channel is already listened to, so only the user's is left to wait for.
+        using var withUser = new TestClient("user");
+        var connectionChannel = PostgresChannels.Connection(withUser.Id);
+        server.Executing = null;
+        server.Manager.Bus.Listener.Add(connectionChannel);
+        await server.Manager.Bus.WhenListeningAsync(connectionChannel).WaitAsync(TestBus.Limit);
+        await AssertWaitsAsync(() => server.Manager.OnConnectedAsync(withUser.HubConnection));
+
         async Task AssertWaitsAsync(Func<Task> enter)
         {
             using var reached = new ManualResetEventSlim();
