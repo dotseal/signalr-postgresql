@@ -46,6 +46,8 @@ internal sealed class TestManager : IDisposable
 
     public Action<CommandTap.Command>? Executed { get; set; }
 
+    public string ServerName => Logger.Entries.First(entry => entry.Id == 1).Message[^32..];
+
     public int ListenerProcessId => Commands.Last(command => command.IsListen).ProcessId;
 
     public int ListenCommands => Commands.Count(command => command.Text.Contains("LISTEN", StringComparison.Ordinal));
@@ -58,6 +60,10 @@ internal sealed class TestManager : IDisposable
         await Manager.Bus.ConnectAsync().WaitAsync(TestBus.Limit);
         await Logger.WaitForAsync(20);
     }
+
+    // Until this many acks and results have arrived here.
+    public Task WaitForAnswersAsync(int count)
+        => TestBus.WaitUntilAsync(() => Logger.Entries.Count(entry => entry.Id == 4 && entry.Message.Contains(":" + ServerName, StringComparison.Ordinal)) >= count);
 
     public Task EnterAsync(TestClient client) => Manager.OnConnectedAsync(client.HubConnection).WaitAsync(TestBus.Limit);
 

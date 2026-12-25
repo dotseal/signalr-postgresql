@@ -64,6 +64,15 @@ internal sealed class TestBus : IAsyncDisposable
 
     public static readonly TimeSpan Limit = TimeSpan.FromSeconds(20);
 
+    public static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        using var limit = new CancellationTokenSource(Limit);
+        while (!condition())
+        {
+            await Task.Delay(5, limit.Token);
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
         await Bus.DisposeAsync();

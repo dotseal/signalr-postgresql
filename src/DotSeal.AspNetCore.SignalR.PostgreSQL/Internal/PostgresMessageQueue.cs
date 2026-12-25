@@ -22,6 +22,8 @@ internal sealed class PostgresMessageQueue
         }
     }
 
+    public Action<PostgresEnvelope>? Accepting { get; init; }
+
     public void Add(PostgresEnvelope message) => _messages.Writer.TryWrite(message);
 
     // What is already in the queue still runs.

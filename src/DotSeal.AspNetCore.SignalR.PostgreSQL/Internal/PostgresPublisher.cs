@@ -46,12 +46,13 @@ internal sealed class PostgresPublisher(NpgsqlDataSource dataSource, PostgresCha
     }
 
     // Completes when the batch that carries the message commits. The server is the destination of an answer.
-    public Task PublishAsync(IReadOnlyList<string> logicalChannels, ReadOnlyMemory<byte> content, string? destinationServer = null)
+    public Task PublishAsync(IReadOnlyList<string> logicalChannels, ReadOnlyMemory<byte> content, string? destinationServer = null,
+        PostgresReceiptRequest? receipt = null)
     {
         var item = new Item(timeProvider.GetTimestamp());
         foreach (var (channel, destinations) in channels.GroupByChannel(logicalChannels, destinationServer))
         {
-            Add(item, channel, destinations, content);
+            Add(item, channel, destinations, content, receipt);
         }
 
         lock (_lock)
@@ -335,9 +336,9 @@ internal sealed class PostgresPublisher(NpgsqlDataSource dataSource, PostgresCha
         }
     }
 
-    private void Add(Item item, string channel, IReadOnlyList<string> destinations, ReadOnlyMemory<byte> content)
+    private void Add(Item item, string channel, IReadOnlyList<string> destinations, ReadOnlyMemory<byte> content, PostgresReceiptRequest? receipt)
     {
-        foreach (var payload in Split(destinations, content))
+        foreach (var payload in Split(destinations, content, receipt))
         {
             item.Channels.Add(channel);
             item.Payloads.Add(payload);
@@ -351,8 +352,8 @@ internal sealed class PostgresPublisher(NpgsqlDataSource dataSource, PostgresCha
         batch.Payloads.Add(Split([logicalChannel], content)[0]);
     }
 
-    private IReadOnlyList<string> Split(IReadOnlyList<string> destinations, ReadOnlyMemory<byte> content)
-        => NotificationFormat.Split(new PostgresEnvelope(destinations, content).Write(), Interlocked.Increment(ref _lastId));
+    private IReadOnlyList<string> Split(IReadOnlyList<string> destinations, ReadOnlyMemory<byte> content, PostgresReceiptRequest? receipt = null)
+        => NotificationFormat.Split(new PostgresEnvelope(destinations, content, receipt).Write(), Interlocked.Increment(ref _lastId));
 
     private sealed class Item(long enqueued)
     {

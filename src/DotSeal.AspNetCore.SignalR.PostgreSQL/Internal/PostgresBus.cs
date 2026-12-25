@@ -56,22 +56,30 @@ internal sealed class PostgresBus : IAsyncDisposable
     // Also while reconnecting: completes, or fails, with the attempt that is running or the next one.
     public Task WhenConnectedAsync() => Listener.WhenConnectedAsync();
 
-    public Task PublishAsync(IReadOnlyList<string> channels, ReadOnlyMemory<byte> content, string? serverName = null)
+    public Task PublishAsync(IReadOnlyList<string> channels, ReadOnlyMemory<byte> content, PostgresReceiptRequest? receipt = null)
+        => PublishCoreAsync(channels, content, serverName: null, receipt);
+
+    // An ack or a result, for the server that asked.
+    public Task AnswerAsync(string channel, ReadOnlyMemory<byte> content, string serverName)
+        => PublishCoreAsync([channel], content, serverName, receipt: null);
+
+    private Task PublishCoreAsync(IReadOnlyList<string> channels, ReadOnlyMemory<byte> content, string? serverName, PostgresReceiptRequest? receipt)
     {
         foreach (var channel in channels)
         {
             Trace(PostgresLog.PublishToChannel, channel, serverName);
         }
 
-        return Publisher.PublishAsync(channels, content, serverName);
+        return Publisher.PublishAsync(channels, content, serverName, receipt);
     }
 
-    public void Subscribe(string channel, Func<PostgresEnvelope, Task> handler)
+    // Accepting runs in the listener for each message, right before it enters the queue, so it can't wait for anything.
+    public void Subscribe(string channel, Func<PostgresEnvelope, Task> handler, Action<PostgresEnvelope>? accepting = null)
     {
         Trace(PostgresLog.Subscribing, channel);
         lock (_lock)
         {
-            _queues.Add(channel, new PostgresMessageQueue(handler, _logger));
+            _queues.Add(channel, new PostgresMessageQueue(handler, _logger) { Accepting = accepting });
             Listener.Add(channel);
         }
     }
@@ -113,6 +121,7 @@ internal sealed class PostgresBus : IAsyncDisposable
             if (_queues.TryGetValue(channel, out var queue))
             {
                 Trace(PostgresLog.ReceivedFromChannel, channel);
+                queue.Accepting?.Invoke(message);
                 queue.Add(message);
             }
         }
