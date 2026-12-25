@@ -42,7 +42,7 @@ dotnet format --verify-no-changes
 eng/test-package.sh
 ```
 
-`POSTGRES_VERSION` chooses the version of PostgreSQL; the default is 19.0. The last command packs the library and uses the package in an application, also as a native executable, so it needs a C compiler and Bash. The continuous integration runs all of them, with PostgreSQL 15 and 19.
+`POSTGRES_VERSION` chooses the version of PostgreSQL; the default is 19.0. The last command packs the library and uses the package in an application, also as a native executable, so it needs a C compiler and Bash. The continuous integration runs all of them: the tests with PostgreSQL 15 and 19, and the package with 19.
 
 Warnings are errors. A change to the public API also changes `PublicAPI.Unshipped.txt`; the analyzer offers the fix.
 

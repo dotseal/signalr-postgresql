@@ -52,6 +52,8 @@ Always pass a `CancellationToken`. If the server that has the connection goes do
 ## Choose a channel mode
 
 ```csharp
+using DotSeal.AspNetCore.SignalR.PostgreSQL;
+
 builder.Services.AddSignalR().AddPostgres(connectionString, options => options.ChannelMode = ChannelMode.Shared);
 ```
 
@@ -78,6 +80,9 @@ With `Dedicated`, prefer a group to a long list of users or connections: the con
 `AddPostgres` applies to every hub, including the one of Blazor Server. To use the backplane in a single hub, register it without `AddPostgres`:
 
 ```csharp
+using DotSeal.AspNetCore.SignalR.PostgreSQL;
+using Microsoft.AspNetCore.SignalR;
+
 builder.Services.AddSignalR();
 builder.Services.Configure<PostgresOptions>(options => options.ConnectionString = connectionString);
 builder.Services.AddSingleton<HubLifetimeManager<ChatHub>, PostgresHubLifetimeManager<ChatHub>>();
