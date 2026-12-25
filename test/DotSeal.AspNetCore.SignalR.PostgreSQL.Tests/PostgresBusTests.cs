@@ -164,6 +164,31 @@ public abstract class PostgresBusTests(PostgresFixture postgres, ChannelMode mod
         Assert.Single(bus.Logger.Entries, entry => entry.Id == 14);
     }
 
+    // An alert on these events would fire at every attempt otherwise.
+    [Fact]
+    public async Task FailureIsLoggedAsAnErrorOnceUntilConnecting()
+    {
+        await using var bus = CreateBus(manualTime: true);
+        var failures = 3;
+        bus.Executing = command =>
+        {
+            if (command.IsListen && failures > 0)
+            {
+                failures--;
+                postgres.TerminateAsync(command.ProcessId).GetAwaiter().GetResult();
+            }
+        };
+
+        await Assert.ThrowsAnyAsync<NpgsqlException>(() => bus.Bus.ConnectAsync().WaitAsync(TestBus.Limit));
+        await bus.Logger.WaitForAsync(2);
+        failures = 2;
+        await postgres.TerminateAsync(bus.ListenerProcessId);
+        await bus.Logger.WaitForAsync(8);
+
+        int[] connection = [2, 8, 9, 14, 23];
+        Assert.Equal([14, 23, 23, 2, 9, 23, 23, 8], bus.Logger.Entries.Select(entry => entry.Id).Where(id => connection.Contains(id)));
+    }
+
     [Fact]
     public async Task InvalidMessagesInABatchDontHideTheirNeighbors()
     {
