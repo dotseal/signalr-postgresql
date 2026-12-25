@@ -19,6 +19,10 @@ public static class PostgresDependencyInjectionExtensions
     /// </summary>
     /// <param name="signalrBuilder">The <see cref="ISignalRServerBuilder"/>.</param>
     /// <returns>The same instance of the <see cref="ISignalRServerBuilder"/> for chaining.</returns>
+    /// <remarks>
+    /// Uses the <see cref="Npgsql.NpgsqlDataSource"/> registered in the services, unless <see cref="PostgresOptions"/> has
+    /// a connection string or a data source.
+    /// </remarks>
     public static ISignalRServerBuilder AddPostgres(this ISignalRServerBuilder signalrBuilder)
     {
         ArgumentNullException.ThrowIfNull(signalrBuilder);
