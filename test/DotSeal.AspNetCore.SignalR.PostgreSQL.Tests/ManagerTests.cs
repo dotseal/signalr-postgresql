@@ -487,7 +487,7 @@ public abstract class ManagerTests(PostgresFixture postgres, ChannelMode mode)
         await dedicated.Manager.SendAllAsync("Hello", ["all"]);
         Assert.Equal("all", await onShared.ReadTextAsync());
 
-        // The queues of two channels have no order between them, so a second one shows that nothing else came.
+        // The queues of two channels have no order between them. A second one makes it unlikely that anything else came.
         await dedicated.Manager.SendAllAsync("Hello", ["nothing before"]);
         Assert.Equal("nothing before", await onShared.ReadTextAsync());
 

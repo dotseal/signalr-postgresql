@@ -62,4 +62,13 @@ internal static partial class PostgresLog
 
     [LoggerMessage(23, LogLevel.Debug, "Reconnecting to PostgreSQL failed.", EventName = "ReconnectFailed")]
     public static partial void ReconnectFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(24, LogLevel.Error, "Publishing to PostgreSQL failed (SQLSTATE: {SqlState}). Messages from this server don't reach the others until it is restored.", EventName = "PublishFailed")]
+    public static partial void PublishFailed(ILogger logger, string? sqlState, Exception exception);
+
+    [LoggerMessage(25, LogLevel.Information, "Publishing to PostgreSQL restored.", EventName = "PublishRestored")]
+    public static partial void PublishRestored(ILogger logger);
+
+    [LoggerMessage(26, LogLevel.Debug, "The connection that publishes to PostgreSQL failed. Trying again with another one.", EventName = "PublishRetryFailed")]
+    public static partial void PublishRetryFailed(ILogger logger, Exception exception);
 }

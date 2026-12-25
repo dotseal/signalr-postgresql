@@ -18,13 +18,17 @@ internal sealed class PostgresBus : IAsyncDisposable
         TimeProvider? timeProvider = null, TimeSpan? idleTimeout = null)
     {
         timeProvider ??= TimeProvider.System;
+        if (dataSource is NpgsqlMultiHostDataSource hosts)
+        {
+            // A standby accepts connections and refuses LISTEN and NOTIFY.
+            dataSource = hosts.WithTargetSession(TargetSessionAttributes.Primary);
+        }
+
+        var idle = idleTimeout ?? TimeSpan.FromSeconds(30);
         _logger = logger;
         _channels = new PostgresChannels(channelPrefix, hubName, serverName, mode);
-        Publisher = new PostgresPublisher(dataSource, _channels, serverName, mode, timeProvider);
-        Listener = new PostgresListener(dataSource, Publisher, _channels, serverName, mode, Deliver, logger, timeProvider)
-        {
-            IdleTimeout = idleTimeout ?? TimeSpan.FromSeconds(30),
-        };
+        Publisher = new PostgresPublisher(dataSource, _channels, serverName, mode, logger, timeProvider) { IdleTimeout = idle };
+        Listener = new PostgresListener(dataSource, Publisher, _channels, serverName, mode, Deliver, logger, timeProvider) { IdleTimeout = idle };
     }
 
     internal PostgresPublisher Publisher { get; }

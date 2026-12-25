@@ -50,7 +50,14 @@ internal sealed class RecordingLogger : ILogger
                 added = _added.Task;
             }
 
-            await added.WaitAsync(timeout.Token);
+            try
+            {
+                await added.WaitAsync(timeout.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                throw new TimeoutException($"Event {id} wasn't logged {count} times. Logged: {string.Join(", ", Entries.Select(entry => entry.Id))}.");
+            }
         }
     }
 }

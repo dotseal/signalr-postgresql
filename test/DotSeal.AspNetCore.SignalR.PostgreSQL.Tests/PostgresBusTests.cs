@@ -293,15 +293,13 @@ public abstract class PostgresBusTests(PostgresFixture postgres, ChannelMode mod
         var logger = new RecordingLogger();
         var server = Guid.NewGuid().ToString("N");
         var channels = new PostgresChannels(_prefix, "TestHub", server, mode);
-        await using var publisher = new PostgresPublisher(there, channels, server, mode, time);
+        await using var publisher = new PostgresPublisher(there, channels, server, mode, logger, time);
         await using var listener = new PostgresListener(here, publisher, channels, server, mode, (_, _) => { }, logger, time);
 
         await listener.ConnectAsync().WaitAsync(TestBus.Limit);
         publisher.Start();
-        SpinWait.SpinUntil(() => time.Pending == 1, TestBus.Limit);
-        time.FirePending();
 
-        await logger.WaitForAsync(19);
+        await time.FireUntilAsync(TimeSpan.FromSeconds(30), () => logger.Entries.Any(entry => entry.Id == 19));
     }
 
     [Fact]

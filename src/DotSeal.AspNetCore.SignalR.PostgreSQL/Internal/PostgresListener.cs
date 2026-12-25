@@ -10,7 +10,7 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
     ChannelMode mode, Action<string, PostgresEnvelope> deliver, ILogger logger, TimeProvider timeProvider) : IAsyncDisposable
 {
     private const int ChannelsPerCommand = 1000;
-    private const int CommandTimeoutSeconds = 30;
+    private static readonly TimeSpan ListenTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan CheckTimeout = TimeSpan.FromSeconds(30);
 
     private readonly CancellationTokenSource _stop = new();
@@ -39,7 +39,8 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
     private PostgresCheck? _check;
     private bool _failureLogged;
 
-    // Without a notification for this long, the wait ends and the pass runs, so a wake that can't leave only delays it.
+    // Without a notification for this long, a probe checks the connection and the pass runs, so a wake that can't leave
+    // only delays it.
     internal TimeSpan IdleTimeout { get; init; } = TimeSpan.FromSeconds(30);
 
     // For tests: runs on the listening connection each time it is about to wait.
@@ -154,27 +155,34 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
     {
         while (!_stop.IsCancellationRequested)
         {
-            NpgsqlConnection? connection = null;
+            PostgresSession? session = null;
             using var connectionStop = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
             var verification = Task.CompletedTask;
             try
             {
-                connection = await dataSource.OpenConnectionAsync(_stop.Token).ConfigureAwait(false);
+                var connection = await dataSource.OpenConnectionAsync(_stop.Token).ConfigureAwait(false);
+                var current = session = new PostgresSession(dataSource, connection, listens: true, timeProvider);
                 var reassembler = new NotificationReassembler(logger);
-                connection.Notification += (_, e) => OnNotification(reassembler, e.Payload);
+                connection.Notification += (_, e) =>
+                {
+                    if (!current.IsAbandoned)
+                    {
+                        OnNotification(reassembler, e.Payload);
+                    }
+                };
 
                 StartFromNothing();
 
                 // One pass listens to everything wanted by now, so the connection is up. Waiting until nothing changes
                 // could never end while clients keep entering; the loop below takes what arrived meanwhile.
-                await RunPassAsync(connection).ConfigureAwait(false);
+                await RunPassAsync(session).ConfigureAwait(false);
                 OnConnected(connection);
                 _check = new PostgresCheck();
                 verification = VerifyAsync(_check, connectionStop.Token);
 
                 while (true)
                 {
-                    while (await RunPassAsync(connection).ConfigureAwait(false))
+                    while (await RunPassAsync(session).ConfigureAwait(false))
                     {
                     }
 
@@ -183,10 +191,16 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
                         await beforeWait(connection).ConfigureAwait(false);
                     }
 
-                    await connection.WaitAsync(IdleTimeout, _stop.Token).ConfigureAwait(false);
+                    var notified = await connection.WaitAsync(IdleTimeout, _stop.Token).ConfigureAwait(false);
                     lock (_lock)
                     {
                         _waiting = false;
+                    }
+
+                    // Before the pass: on a dead connection, LISTEN would take its longer deadline to find out.
+                    if (!notified)
+                    {
+                        await session.ProbeAsync(_stop.Token).ConfigureAwait(false);
                     }
                 }
             }
@@ -197,9 +211,9 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
 
             await connectionStop.CancelAsync().ConfigureAwait(false);
             await verification.ConfigureAwait(false);
-            if (connection is not null)
+            if (session is not null)
             {
-                await ReleaseAsync(connection).ConfigureAwait(false);
+                await session.ReleaseAsync(failed: !_stop.IsCancellationRequested).ConfigureAwait(false);
             }
 
             if (!_stop.IsCancellationRequested)
@@ -222,7 +236,7 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
     }
 
     // Returns false when nothing changed since the last one; from then on, a change asks for a wake.
-    private async Task<bool> RunPassAsync(NpgsqlConnection connection)
+    private async Task<bool> RunPassAsync(PostgresSession session)
     {
         List<string> listen = [];
         List<string> unlisten = [];
@@ -261,8 +275,8 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
 
         // The hub's and the server's channels come first when reconnecting.
         listen.Sort((x, y) => IsFixed(y).CompareTo(IsFixed(x)));
-        await ExecuteAsync(connection, "UNLISTEN", unlisten, _stop.Token).ConfigureAwait(false);
-        await ExecuteAsync(connection, "LISTEN", listen, _stop.Token).ConfigureAwait(false);
+        await ExecuteAsync(session, "UNLISTEN", unlisten, _stop.Token).ConfigureAwait(false);
+        await ExecuteAsync(session, "LISTEN", listen, _stop.Token).ConfigureAwait(false);
 
         lock (_lock)
         {
@@ -276,7 +290,7 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
 
     private bool IsFixed(string channel) => channel == _hubChannel || channel == _serverChannel;
 
-    private static async Task ExecuteAsync(NpgsqlConnection connection, string verb, List<string> names, CancellationToken cancellationToken)
+    private static async Task ExecuteAsync(PostgresSession session, string verb, List<string> names, CancellationToken cancellationToken)
     {
         foreach (var chunk in names.Chunk(ChannelsPerCommand))
         {
@@ -286,8 +300,7 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
                 sql.Append(verb).Append(" \"").Append(name).Append("\";");
             }
 
-            using var command = new NpgsqlCommand(sql.ToString(), connection) { CommandTimeout = CommandTimeoutSeconds };
-            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            await session.ExecuteAsync(sql.ToString(), ListenTimeout, cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -311,7 +324,6 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
             {
                 PostgresLog.DedicatedOnOlderVersion(logger, connection.PostgreSqlVersion);
             }
-
         }
         else
         {
@@ -451,18 +463,6 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
         else if (senderMode != (int)mode && _serversWithOtherMode.Add(sender))
         {
             PostgresLog.ChannelModeMismatch(logger, sender, (ChannelMode)senderMode, mode);
-        }
-    }
-
-    private static async Task ReleaseAsync(NpgsqlConnection connection)
-    {
-        try
-        {
-            await connection.DisposeAsync().ConfigureAwait(false);
-        }
-        catch (Exception)
-        {
-            // The connection was already lost.
         }
     }
 

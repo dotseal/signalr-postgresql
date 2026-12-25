@@ -245,12 +245,12 @@ public sealed class DedicatedListenerTests(PostgresFixture postgres)
         var commit = command.ExecuteNonQueryAsync();
         try
         {
-            await WaitForAsync($"SELECT count(*) = 1 FROM pg_stat_activity WHERE pid = {blocker.ProcessID} AND wait_event = 'SyncRep'");
+            await postgres.WaitForAsync($"SELECT count(*) = 1 FROM pg_stat_activity WHERE pid = {blocker.ProcessID} AND wait_event = 'SyncRep'");
 
             bus.Subscribe("group:a");
             await bus.Bus.WhenListeningAsync("group:a").WaitAsync(TestBus.Limit);
 
-            await WaitForAsync($"SELECT count(*) = 1 FROM pg_stat_activity WHERE pid = {bus.PublisherProcessId} AND wait_event_type = 'Lock'");
+            await postgres.WaitForAsync($"SELECT count(*) = 1 FROM pg_stat_activity WHERE pid = {bus.PublisherProcessId} AND wait_event_type = 'Lock'");
             Assert.False(commit.IsCompleted);
         }
         finally
@@ -273,16 +273,6 @@ public sealed class DedicatedListenerTests(PostgresFixture postgres)
         await using var connection = await postgres.Admin.OpenConnectionAsync();
 
         Assert.Equal(connection.PostgreSqlVersion.Major < 19 ? 1 : 0, bus.Logger.Entries.Count(entry => entry.Id == 22));
-    }
-
-    private async Task WaitForAsync(string condition)
-    {
-        using var timeout = new CancellationTokenSource(TestBus.Limit);
-        await using var command = postgres.Admin.CreateCommand(condition);
-        while (!(bool)(await command.ExecuteScalarAsync(timeout.Token))!)
-        {
-            await Task.Delay(20, timeout.Token);
-        }
     }
 
     // PostgreSQL only answers this for the session that asks, so it runs on the listening connection.
