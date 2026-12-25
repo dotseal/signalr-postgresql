@@ -328,6 +328,21 @@ public abstract class ManagerTests(PostgresFixture postgres, ChannelMode mode)
     }
 
     [Fact]
+    public async Task DisposingCancelsTheGroupRequestThatWaitsForItsAck()
+    {
+        using var server = CreateServer();
+        await server.ConnectAsync();
+        var add = server.Manager.AddToGroupAsync("nobody", "a");
+
+        // Sent after the request, so the request has already committed.
+        await server.Manager.SendAllAsync("Hello", ["after"]).WaitAsync(TestBus.Limit);
+        Assert.False(add.IsCompleted);
+
+        server.Manager.Dispose();
+        await Assert.ThrowsAsync<TaskCanceledException>(() => add.WaitAsync(TestBus.Limit));
+    }
+
+    [Fact]
     public async Task GroupRequestThatIsntPublishedFailsWithItsError()
     {
         using var server = CreateServer();
