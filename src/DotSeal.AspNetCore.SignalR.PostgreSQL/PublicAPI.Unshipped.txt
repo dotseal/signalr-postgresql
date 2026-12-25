@@ -1,1 +1,4 @@
 #nullable enable
+DotSeal.AspNetCore.SignalR.PostgreSQL.ChannelMode
+DotSeal.AspNetCore.SignalR.PostgreSQL.ChannelMode.Dedicated = 0 -> DotSeal.AspNetCore.SignalR.PostgreSQL.ChannelMode
+DotSeal.AspNetCore.SignalR.PostgreSQL.ChannelMode.Shared = 1 -> DotSeal.AspNetCore.SignalR.PostgreSQL.ChannelMode
