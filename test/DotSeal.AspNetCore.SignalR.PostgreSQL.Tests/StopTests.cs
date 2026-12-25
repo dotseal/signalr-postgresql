@@ -372,10 +372,12 @@ public abstract class StopTests(PostgresFixture postgres, ChannelMode mode)
         using var ended = new ManualResetEventSlim();
         var held = groups.Select(group => group.ContinueWith(_ => ended.Wait(TimeSpan.FromSeconds(1)),
             CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default)).ToArray();
-        var stop = server.StopAsync().ContinueWith(_ => ended.Set(), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        var stop = server.StopAsync();
+        var released = stop.ContinueWith(_ => ended.Set(), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         await server.Time.WaitForPendingAsync(StopTimeout);
         server.Time.FirePending(StopTimeout);
         await stop.WaitAsync(TestBus.Limit);
+        await released;
         await Task.WhenAll(held).WaitAsync(TestBus.Limit);
 
         Assert.Equal(0, groups.Count(group => group.IsCanceled));
