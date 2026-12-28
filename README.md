@@ -121,6 +121,21 @@ Alert on these events of the category `DotSeal.AspNetCore.SignalR.PostgreSQL.Pos
 - **The queue of `NOTIFY` holds 8 GB by default, and every send fails when it is full.** A session that ran `LISTEN` and left a transaction open, or stopped reading, holds the queue. Watch `pg_notification_queue_usage()`, and end the session with the old `xact_start`, or the one with `wait_event = 'ClientWrite'`.
 - **Shutdown** takes up to 5 seconds for each hub, one after the other, plus up to 5 seconds of SignalR itself. Allow for both in the orchestrator. With the database down and no free threads in the thread pool, it can take a few seconds more.
 
+### Logs, metrics and traces
+
+The backplane writes to the logs of the application, and has no metrics or traces of its own. Npgsql and SignalR have some, which work with the backplane. With the `OpenTelemetry.Extensions.Hosting` package:
+
+```csharp
+builder.Services.AddOpenTelemetry()
+    .WithMetrics(metrics => metrics.AddMeter("Npgsql", "Microsoft.AspNetCore.Http.Connections"))
+    .WithTracing(tracing => tracing.AddSource("Npgsql", "Microsoft.AspNetCore.SignalR.Server"));
+```
+
+Add an exporter to each of them.
+
+- **Metrics:** with a connection string, the pool of each hub is named `DotSeal.SignalR:<hub>`, such as `DotSeal.SignalR:ChatHub`, in `db.client.connection.pool.name`.
+- **Traces:** the spans of the commands that the backplane sends to PostgreSQL aren't linked to the hub method that caused them, nor to the server that receives the message. The check of an idle connection, every 30 seconds, also creates a span.
+
 The backplane wasn't tested with managed PostgreSQL services, with RDS Proxy, or with Kerberos while the credentials server is down.
 
 ## Native AOT
