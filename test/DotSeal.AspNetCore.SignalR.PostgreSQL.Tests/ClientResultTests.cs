@@ -168,6 +168,9 @@ public abstract class ClientResultTests(PostgresFixture postgres, ChannelMode mo
         var result = InvokeAsync(server1, client.Id);
         hold.WaitUntilReached();
         await server1.WaitForAnswersAsync(1);
+
+        // The log comes before the receipt is handled, and an error in between is an error.
+        await server1.Manager.Bus.DrainAsync(PostgresChannels.Ack).WaitAsync(TestBus.Limit);
         hold.Release();
         await server1.Logger.WaitForAsync(24);
         await Task.Delay(50);
