@@ -387,11 +387,7 @@ MigrationBackup/
 FodyWeavers.xsd
 
 # VS Code files for those working on multiple tools
-.vscode/*
-!.vscode/settings.json
-!.vscode/tasks.json
-!.vscode/launch.json
-!.vscode/extensions.json
+.vscode/
 *.code-workspace
 
 # Official VS Code C# Dev Kit Extension exclusion
@@ -485,3 +481,21 @@ $RECYCLE.BIN/
 
 # Vim temporary swap files
 *.swp
+
+# Other editors
+.cursor/
+.windsurf/
+.zed/
+.fleet/
+.nova/
+.project
+.classpath
+.settings/
+nbproject/
+*.sublime-project
+*.sublime-workspace
+.*.kate-swp
+
+# Personal files of coding agents
+CLAUDE.local.md
+.claude/settings.local.json

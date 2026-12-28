@@ -14,6 +14,8 @@ This is an independent project. It is not a Microsoft product, and Microsoft doe
 
 One person maintains it in their spare time. Issues and pull requests are welcome, and the maintainer does their best to answer them in good time, but there is no guaranteed response time.
 
+AI tools help develop this project, and the maintainer answers for every change. [CONTRIBUTING.md](https://github.com/dotseal/signalr-postgresql/blob/main/CONTRIBUTING.md) has the rules for contributing with AI, and [AGENTS.md](https://github.com/dotseal/signalr-postgresql/blob/main/AGENTS.md) has the guidance for coding agents.
+
 ## Get started
 
 ```

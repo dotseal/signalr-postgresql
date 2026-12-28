@@ -31,6 +31,14 @@ Open an issue and wait for an agreement before you work on anything larger than 
 
 Files ported from ASP.NET Core keep the header of the .NET Foundation. New files have none.
 
+## Contributions made with AI
+
+You can use AI tools. A person has to understand the change and answer for it.
+
+Say in the pull request whether you used AI. Yes or no is enough: you don't need to say where or how.
+
+The maintainers use AI on this project too, and follow these same rules. [AGENTS.md](AGENTS.md) has the guidance for coding agents.
+
 ## Build and test
 
 You need the .NET 11 SDK, the .NET 10 runtime and Docker, which the integration tests use to start PostgreSQL.
@@ -68,6 +76,10 @@ Write the summary in the imperative, without a prefix such as `fix:`.
 1. Fork the repository and create a branch from `main`, with a name that says what it is for, such as `issue-42`.
 2. Open the pull request against `main`. Say which issue it addresses and how you tested it.
 3. Every check has to pass before the merge.
+
+Until your first pull request is merged, you can have one open at a time. Drafts count.
+
+If a maintainer asks for a change and gets no answer for 30 days, the pull request may be closed. You can pick it up again whenever you like.
 
 A pull request is merged as a single squashed commit, and its title becomes the summary of that commit.
 

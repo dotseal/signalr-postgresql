@@ -4,4 +4,6 @@ Describe the change and why it is needed.
 
 Say how you tested it.
 
+AI used (yes or no):
+
 Fix #
