@@ -55,3 +55,13 @@ jobs:
           name: package
           path: artifacts/package
           if-no-files-found: error
+
+  # The check that main requires, so that its rule doesn't name the versions of the matrix.
+  result:
+    if: always()
+    needs: [test, package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - if: needs.test.result != 'success' || needs.package.result != 'success'
+        run: exit 1
