@@ -1,7 +1,7 @@
 name: Publish
 
 # A tag such as v0.1.0 tests, packs and, once approved in the nuget.org environment, stages that version.
-# Nobody can see or restore a staged package until an owner releases it on nuget.org.
+# Only its owner can see a staged package, and nobody can restore it, until it is released on nuget.org.
 on:
   push:
     tags: ['v*']
