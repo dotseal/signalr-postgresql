@@ -4,7 +4,7 @@ name: Analysis
 # 30 minutes. A pull request from a fork has no such identity, so it isn't analyzed.
 on:
   push:
-    branches: [main, branch-sonarqube-cloud]
+    branches: [main]
   pull_request:
 
 permissions: {}
