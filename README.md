@@ -10,7 +10,9 @@ A PostgreSQL backplane for ASP.NET Core SignalR, built on `LISTEN`/`NOTIFY`. Sev
 
 It is a port of Microsoft's Redis backplane (`Microsoft.AspNetCore.SignalR.StackExchangeRedis`), with the same behavior wherever PostgreSQL allows it. It creates no tables or other objects in the database.
 
-This is an independent project. It is not a Microsoft product, and Microsoft doesn't support it.
+This is an independent project. It is not a Microsoft product, and Microsoft doesn't support it. PostgreSQL is a registered trademark of the PostgreSQL Community Association of Canada, which isn't affiliated with this project and doesn't endorse it.
+
+One person maintains it in their spare time. Issues and pull requests are welcome, and the maintainer does their best to answer them in good time, but there is no guaranteed response time.
 
 ## Get started
 
