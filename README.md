@@ -125,6 +125,21 @@ Alert on these events of the category `DotSeal.AspNetCore.SignalR.PostgreSQL.Pos
 
 The backplane wasn't tested with managed PostgreSQL services, with RDS Proxy, or with Kerberos while the credentials server is down.
 
+### Logs, metrics and traces
+
+The backplane writes to the logs of the application, and has no metrics or traces of its own. Npgsql and SignalR have some, which work with the backplane. With the `OpenTelemetry.Extensions.Hosting` package:
+
+```csharp
+builder.Services.AddOpenTelemetry()
+    .WithMetrics(metrics => metrics.AddMeter("Npgsql", "Microsoft.AspNetCore.Http.Connections"))
+    .WithTracing(tracing => tracing.AddSource("Npgsql", "Microsoft.AspNetCore.SignalR.Server"));
+```
+
+Add an exporter to each of them.
+
+- **Metrics:** with a connection string, the pool of each hub is named `DotSeal.SignalR:<hub>`, such as `DotSeal.SignalR:ChatHub`, in `db.client.connection.pool.name`.
+- **Traces:** the spans of the commands that the backplane sends to PostgreSQL aren't linked to the hub method that caused them, nor to the server that receives the message. The check of an idle connection, every 30 seconds, also creates a span.
+
 ## Native AOT
 
 The package works with Native AOT and trimming, and every change is tested as a native executable. SignalR itself has [limitations with Native AOT](https://learn.microsoft.com/aspnet/core/release-notes/aspnetcore-9.0#signalr-supports-trimming-and-native-aot): only the JSON protocol, with source generation, so neither MessagePack nor Newtonsoft.Json, and no strongly typed hubs.
