@@ -78,7 +78,7 @@ A pull request is merged as a single squashed commit, and its title becomes the 
 - **Patch:** fixes. The public API, the message format and the channels stay compatible.
 - **Minor:** new features and support for new versions of .NET, Npgsql or PostgreSQL. While the major version is 0, also anything that breaks compatibility or drops a version, with a warning in the release notes.
 - **Major:** from 1.0.0 on, anything that breaks compatibility or drops a version. 1.0.0 comes when the public API and the message format are considered stable.
-- A tag such as `v0.1.0` publishes that version. Only maintainers create tags.
+- A tag such as `v0.1.0` tests that version and stages it on nuget.org, where a maintainer releases it. Only maintainers create tags.
 
 ## Language
 

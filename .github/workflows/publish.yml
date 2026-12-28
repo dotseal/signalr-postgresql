@@ -1,6 +1,7 @@
 name: Publish
 
-# A tag such as v0.1.0 tests, packs and, once approved in the nuget.org environment, publishes that version.
+# A tag such as v0.1.0 tests, packs and, once approved in the nuget.org environment, stages that version.
+# Nobody can see or restore a staged package until an owner releases it on nuget.org.
 on:
   push:
     tags: ['v*']
@@ -16,6 +17,8 @@ jobs:
       version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: 11.0.x
@@ -47,6 +50,6 @@ jobs:
         id: login
         with:
           user: ${{ vars.NUGET_USER }}
-      - run: dotnet nuget push "package/*.nupkg" --source https://api.nuget.org/v3/index.json
+      - run: dotnet package stage push package/*.nupkg --source https://api.nuget.org/v3/index.json
         env:
           NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}

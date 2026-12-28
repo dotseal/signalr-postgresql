@@ -1,5 +1,11 @@
 # DotSeal.AspNetCore.SignalR.PostgreSQL
 
+[![CI](https://github.com/dotseal/signalr-postgresql/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/dotseal/signalr-postgresql/actions/workflows/ci.yml?query=branch%3Amain)
+[![NuGet](https://img.shields.io/nuget/v/DotSeal.AspNetCore.SignalR.PostgreSQL)](https://www.nuget.org/packages/DotSeal.AspNetCore.SignalR.PostgreSQL)
+[![License](https://img.shields.io/github/license/dotseal/signalr-postgresql)](https://github.com/dotseal/signalr-postgresql/blob/main/LICENSE.txt)
+[![Quality gate](https://sonarcloud.io/api/project_badges/measure?project=dotseal_signalr-postgresql&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=dotseal_signalr-postgresql)
+[![Coverage](https://sonarcloud.io/api/project_badges/measure?project=dotseal_signalr-postgresql&metric=coverage)](https://sonarcloud.io/summary/new_code?id=dotseal_signalr-postgresql)
+
 A PostgreSQL backplane for ASP.NET Core SignalR, built on `LISTEN`/`NOTIFY`. Several servers exchange SignalR messages through the PostgreSQL database that the application already has, without Redis.
 
 It is a port of Microsoft's Redis backplane (`Microsoft.AspNetCore.SignalR.StackExchangeRedis`), with the same behavior wherever PostgreSQL allows it. It creates no tables or other objects in the database.
