@@ -76,6 +76,7 @@ public abstract class PostgresHubLifetimeManagerTests(PostgresFixture postgres, 
 
         await Assert.ThrowsAnyAsync<NpgsqlException>(() => connected.WaitAsync(TestBus.Limit));
         await server.Manager.OnDisconnectedAsync(client.HubConnection).WaitAsync(TestBus.Limit);
+        await server.Logger.WaitForAsync(14);
         Assert.Single(server.Logger.Entries, entry => entry is { Id: 14, Message: "Error connecting to PostgreSQL." });
 
         // It connects by itself, and only the channels of the server are left.
