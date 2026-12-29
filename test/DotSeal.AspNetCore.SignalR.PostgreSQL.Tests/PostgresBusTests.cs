@@ -164,6 +164,31 @@ public abstract class PostgresBusTests(PostgresFixture postgres, ChannelMode mod
         Assert.Single(bus.Logger.Entries, entry => entry.Id == 14);
     }
 
+    // Otherwise the caller can go on, and look at the log, before the failure is in it.
+    [Fact]
+    public async Task FirstConnectionThatFailsIsLoggedBeforeTheCallerHearsOfIt()
+    {
+        await using var bus = CreateBus(manualTime: true);
+        var fail = true;
+        bus.Executing = command =>
+        {
+            if (command.IsListen && fail)
+            {
+                fail = false;
+                postgres.TerminateAsync(command.ProcessId).GetAwaiter().GetResult();
+            }
+        };
+        using var hold = new Hold();
+        bus.Logger.Logging = id => hold.WaitIf(id == 14);
+
+        var connected = bus.Bus.ConnectAsync();
+        hold.WaitUntilReached();
+        Assert.False(connected.IsCompleted);
+        hold.Release();
+
+        await Assert.ThrowsAnyAsync<NpgsqlException>(() => connected.WaitAsync(TestBus.Limit));
+    }
+
     // An alert on these events would fire at every attempt otherwise.
     [Fact]
     public async Task FailureIsLoggedAsAnErrorOnceUntilConnecting()
