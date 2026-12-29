@@ -66,4 +66,14 @@ The [README](../README.md) says what each of these means for an application.
 
 ## When to change this
 
-Changing the message format, the channels, the public API, or what one server expects from another needs a new decision, recorded here with its date and reason, and a new minor version while the major version is 0.
+Changing the message format, the channels, the public API, or what one server expects from another needs a new decision, recorded here with its date and reason, and a new minor version while the major version is 0. The message format has one exception: a patch version can add items to it, by the rules below.
+
+### Adding to the message format
+
+Servers with different patch versions work together, so a server has to read what a later version writes. Inside a message, each MessagePack array with a fixed layout, such as the envelope or a group command, can grow:
+
+- **New items go at the end.** The reader ignores the items it doesn't know. The ones that exist keep their place, type and meaning.
+- **A new item can be missing or nil.** A server that has no value for it leaves it out, or writes nil when another item comes after it. The reader takes both as no value.
+- **A message still has to work for a server that ignores the new item.**
+
+Anything else is a new version of the format, the first character of the header. A server discards a message with a version it doesn't know, and logs a warning. So one version of the library has to read the new format before a later one writes it, and every server has to be on the first before any moves to the second.
