@@ -372,11 +372,6 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
             return;
         }
 
-        if (attempt.TrySetException(exception))
-        {
-            _ = attempt.Task.Exception;
-        }
-
         // Once when it fails, not at every attempt.
         if (_failureLogged)
         {
@@ -392,6 +387,12 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
         }
 
         _failureLogged = true;
+
+        // Only after the log: whoever is waiting goes on at once, and has to find the failure already there.
+        if (attempt.TrySetException(exception))
+        {
+            _ = attempt.Task.Exception;
+        }
     }
 
     // Behind a pooler in transaction mode, LISTEN succeeds and nothing ever arrives. The check goes out through the

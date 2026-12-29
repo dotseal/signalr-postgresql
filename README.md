@@ -47,6 +47,7 @@ With Npgsql 10, `AddNpgsqlDataSource` is in the `Npgsql.DependencyInjection` pac
 
 - **A message published while a server is disconnected from the database is lost for that server.** `NOTIFY` keeps nothing for who isn't listening. When `SendAsync` completes, PostgreSQL has committed the message; that doesn't prove that a client received it. Treat SignalR as a hint: let clients read the current state again when they reconnect.
 - **Send a reference instead of large content.** There is no size limit, but throughput drops from about 100 KB per message, and a large message delays the ones behind it in the same hub.
+- **A slow client delays the others in its groups.** Each server delivers the messages of a group one at a time, so the next one waits until every client of the group on that server has taken the current one. The same happens with the messages to a user and to all clients. The ones that wait stay in memory, without a limit.
 - **Configure sticky sessions.** SignalR needs them with more than one server, whatever the backplane, unless every client uses only WebSockets and sets `SkipNegotiation`.
 - **Each hub keeps two connections open on each server.** Count them in `max_connections` and in `Maximum Pool Size`.
 
