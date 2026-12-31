@@ -50,10 +50,17 @@ internal sealed class PostgresPublisher(NpgsqlDataSource dataSource, PostgresCha
     public Task PublishAsync(IReadOnlyList<string> logicalChannels, ReadOnlyMemory<byte> content, string? destinationServer = null,
         PostgresReceiptRequest? receipt = null)
     {
+        // The same in every copy, so that a server knows that they are one message.
+        var id = NextId();
         var item = new Item(timeProvider.GetTimestamp());
         foreach (var (channel, destinations) in channels.GroupByChannel(logicalChannels, destinationServer))
         {
-            Add(item, channel, destinations, content, receipt);
+            foreach (var payload in NotificationFormat.Split(new PostgresEnvelope(destinations, content, receipt).Write(), id))
+            {
+                item.Channels.Add(channel);
+                item.Payloads.Add(payload);
+                item.Length += payload.Length;
+            }
         }
 
         lock (_lock)
@@ -367,24 +374,13 @@ internal sealed class PostgresPublisher(NpgsqlDataSource dataSource, PostgresCha
         }
     }
 
-    private void Add(Item item, string channel, IReadOnlyList<string> destinations, ReadOnlyMemory<byte> content, PostgresReceiptRequest? receipt)
-    {
-        foreach (var payload in Split(destinations, content, receipt))
-        {
-            item.Channels.Add(channel);
-            item.Payloads.Add(payload);
-            item.Length += payload.Length;
-        }
-    }
-
     private void Add(Batch batch, string logicalChannel, ReadOnlyMemory<byte> content)
     {
         batch.Channels.Add(channels.GetChannel(logicalChannel));
-        batch.Payloads.Add(Split([logicalChannel], content)[0]);
+        batch.Payloads.Add(NotificationFormat.Split(new PostgresEnvelope([logicalChannel], content).Write(), NextId())[0]);
     }
 
-    private IReadOnlyList<string> Split(IReadOnlyList<string> destinations, ReadOnlyMemory<byte> content, PostgresReceiptRequest? receipt = null)
-        => NotificationFormat.Split(new PostgresEnvelope(destinations, content, receipt).Write(), Interlocked.Increment(ref _lastId));
+    private ulong NextId() => Interlocked.Increment(ref _lastId);
 
     private sealed class Item(long enqueued)
     {

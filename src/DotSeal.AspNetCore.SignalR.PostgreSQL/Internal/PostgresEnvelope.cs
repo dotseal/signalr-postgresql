@@ -5,7 +5,8 @@ namespace DotSeal.AspNetCore.SignalR.PostgreSQL.Internal;
 
 internal readonly record struct PostgresReceiptRequest(string ServerName, int Id);
 
-internal readonly struct PostgresEnvelope(IReadOnlyList<string> channels, ReadOnlyMemory<byte> content, PostgresReceiptRequest? receipt = null)
+internal readonly struct PostgresEnvelope(IReadOnlyList<string> channels, ReadOnlyMemory<byte> content, PostgresReceiptRequest? receipt = null,
+    ReadOnlyMemory<byte> traceContext = default)
 {
     public IReadOnlyList<string> Channels { get; } = channels;
 
@@ -13,11 +14,14 @@ internal readonly struct PostgresEnvelope(IReadOnlyList<string> channels, ReadOn
 
     public PostgresReceiptRequest? Receipt { get; } = receipt;
 
+    // The item as it travels, or empty. PostgresTraceContext writes and interprets it.
+    public ReadOnlyMemory<byte> TraceContext { get; } = traceContext;
+
     public byte[] Write()
     {
         var output = new ArrayBufferWriter<byte>();
         var writer = new MsgPackWriter(output);
-        writer.WriteArrayHeader(Receipt is null ? 2 : 3);
+        writer.WriteArrayHeader(!TraceContext.IsEmpty ? 4 : Receipt is null ? 2 : 3);
         writer.WriteArrayHeader(Channels.Count);
         foreach (var channel in Channels)
         {
@@ -31,7 +35,12 @@ internal readonly struct PostgresEnvelope(IReadOnlyList<string> channels, ReadOn
             writer.Write(request.ServerName);
             writer.Write(request.Id);
         }
+        else if (!TraceContext.IsEmpty)
+        {
+            writer.WriteNil();
+        }
 
+        writer.WriteRaw(TraceContext.Span);
         return output.WrittenSpan.ToArray();
     }
 
@@ -58,8 +67,10 @@ internal readonly struct PostgresEnvelope(IReadOnlyList<string> channels, ReadOn
             Skip(ref reader, fields - 2);
         }
 
-        Skip(ref reader, items - 3);
-        return new PostgresEnvelope(channels, content, receipt);
+        // Not interpreted here: whatever it has inside, the message is good.
+        var traceContext = items > 3 ? reader.ReadItem() : default;
+        Skip(ref reader, items - 4);
+        return new PostgresEnvelope(channels, content, receipt, traceContext);
     }
 
     public static byte[] WriteCheck(string serverName, ChannelMode mode)

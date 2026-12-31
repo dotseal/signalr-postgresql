@@ -14,6 +14,8 @@ public class PostgresEnvelopeTests
 
     private static readonly byte[] ToAllWithReceipt = [0x93, .. ToAll[1..], 0x92, .. ServerText, 0x2A];
 
+    private static readonly byte[] TraceContext = [0x91, 0xA1, 0x74];
+
     private static readonly byte[] DedicatedCheck = [0x92, .. ServerText, 0x00];
 
     [Fact]
@@ -75,6 +77,30 @@ public class PostgresEnvelopeTests
         byte[] data = [0x93, .. ToAll[1..], 0x93, .. ServerText, 0x2A, 0xC3];
 
         Assert.Equal(new PostgresReceiptRequest(Server, 42), PostgresEnvelope.Read(data).Receipt);
+    }
+
+    // Without a receipt its place is nil, and version 0.1 reads the message as before.
+    [Fact]
+    public void WritesTheTraceContextAsTheFourthItem()
+    {
+        byte[] withoutReceipt = [0x94, .. ToAll[1..], 0xC0, .. TraceContext];
+        byte[] withReceipt = [0x94, .. ToAllWithReceipt[1..], .. TraceContext];
+
+        Assert.Equal(withoutReceipt, new PostgresEnvelope(["all"], new byte[] { 1, 2 }, traceContext: TraceContext).Write());
+        Assert.Equal(withReceipt, new PostgresEnvelope(["all"], new byte[] { 1, 2 }, new(Server, 42), TraceContext).Write());
+    }
+
+    [Fact]
+    public void ReadsTheTraceContextWithoutInterpretingIt()
+    {
+        byte[] data = [0x95, .. ToAllWithReceipt[1..], .. TraceContext, 0xC3];
+
+        var envelope = PostgresEnvelope.Read(data);
+
+        Assert.Equal(new PostgresReceiptRequest(Server, 42), envelope.Receipt);
+        Assert.Equal(TraceContext, envelope.TraceContext.ToArray());
+        Assert.True(PostgresEnvelope.Read(ToAll).TraceContext.IsEmpty);
+        Assert.True(PostgresEnvelope.Read(ToAllWithReceipt).TraceContext.IsEmpty);
     }
 
     [Theory]
