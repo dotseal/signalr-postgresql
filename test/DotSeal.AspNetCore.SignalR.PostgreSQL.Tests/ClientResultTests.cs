@@ -270,8 +270,9 @@ public abstract class ClientResultTests(PostgresFixture postgres, ChannelMode mo
         Assert.False(result.IsCompleted);
         Assert.Equal(0, server1.Published(PostgresChannels.Connection(client.Id)));
 
-        hold.Release();
+        // Read before the request leaves: each channel is delivered on its own, so the request could overtake it.
         Assert.Equal("no answer", await client.ReadTextAsync());
+        hold.Release();
         await AnswerAsync(server2, client, 7);
         Assert.Equal(7, await result.WaitAsync(TestBus.Limit));
     }
