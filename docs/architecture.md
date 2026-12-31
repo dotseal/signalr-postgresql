@@ -47,7 +47,7 @@ The `Meter` and the `ActivitySource` are named `DotSeal.AspNetCore.SignalR.Postg
 
 No metric or span of the library has message content, a connection string, or the name of a user, group, connection, or channel. Baggage never travels between servers, because the application can put personal data in it.
 
-A listener of the application runs inside the calls of the library, and .NET lets what it throws come back. The library catches it and logs `TelemetryFailed`, the first time as a warning and then at the debug level, so a listener that fails doesn't stop the messages or the loops that send and receive them.
+A listener of the application runs inside the calls of the library, and .NET lets what it throws come back. The library catches it and logs `TelemetryFailed`, the first time as a warning and then at the debug level, so a listener that fails doesn't stop the messages or the loops that send and receive them. This doesn't cover the spans of Npgsql: when a listener throws at the start of the command that publishes, the send fails, and when it throws at the end, the caller gets the exception although the message was sent.
 
 ### Metrics
 
