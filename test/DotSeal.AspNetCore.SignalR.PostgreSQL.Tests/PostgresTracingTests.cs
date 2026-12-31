@@ -50,7 +50,7 @@ public sealed class DedicatedPostgresTracingTests(PostgresFixture postgres) : Po
         await TestBus.WaitUntilAsync(() => Volatile.Read(ref delivered) == 2);
         await bus.Metrics.WaitAsync("received_messages", "operation=send_group: 1");
         Assert.InRange(waits, 3, int.MaxValue);
-        Assert.Single(trace.Receives);
+        Assert.Single(await trace.WaitForReceivesAsync(1));
     }
 
     // Npgsql reads notifications in the middle of a command too, and its activity is the current one there.

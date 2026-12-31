@@ -45,9 +45,12 @@ public abstract class ThrowingListenerTests(PostgresFixture postgres, ChannelMod
 
         await TestBus.WaitUntilAsync(() => bus.Metrics.Observe("queued_deliveries") == 0);
         await bus.Metrics.WaitAsync("received_messages", "operation=send_group: 3");
+
+        // A receive is counted before its span ends.
+        var receives = await trace.WaitForReceivesAsync(spans);
         Assert.Equal(spans, trace.Sends.Count);
-        Assert.Equal(trace.Sends.Select(send => send.SpanId), trace.Receives.Select(receive => Assert.Single(receive.Links).Context.SpanId));
-        AssertWarnedOnce(bus);
+        Assert.Equal(trace.Sends.Select(send => send.SpanId), receives.Select(receive => Assert.Single(receive.Links).Context.SpanId));
+        await AssertWarnedOnceAsync(bus);
 
         void ThrowIf(string current, bool ours)
         {
@@ -87,7 +90,7 @@ public abstract class ThrowingListenerTests(PostgresFixture postgres, ChannelMod
         await postgres.TerminateAsync(bus.PublisherProcessId);
         await Assert.ThrowsAnyAsync<Exception>(() => bus.Bus.PublishAsync(["group:a"], new byte[] { 0 }).WaitAsync(TestBus.Limit));
         await SendAndReceiveAsync(bus, received);
-        AssertWarnedOnce(bus);
+        await AssertWarnedOnceAsync(bus);
     }
 
     private static async Task SendAndReceiveAsync(TestBus bus, ChannelReader<byte[]> received)
@@ -99,12 +102,14 @@ public abstract class ThrowingListenerTests(PostgresFixture postgres, ChannelMod
         }
     }
 
-    private static void AssertWarnedOnce(TestBus bus)
+    // A send and a receive can fail at the same time on two threads, so the warning isn't always the first one in the log.
+    private static async Task AssertWarnedOnceAsync(TestBus bus)
     {
+        await bus.Logger.WaitForAsync(28, 2);
+        await TestBus.WaitUntilAsync(() => bus.Logger.Entries.Any(entry => entry is { Id: 28, Level: LogLevel.Warning }));
         var entries = bus.Logger.Entries.Where(entry => entry.Id == 28).ToArray();
-        Assert.Equal(LogLevel.Warning, entries[0].Level);
-        Assert.All(entries[1..], entry => Assert.Equal(LogLevel.Debug, entry.Level));
+        Assert.Single(entries, entry => entry.Level == LogLevel.Warning);
+        Assert.All(entries, entry => Assert.True(entry.Level is LogLevel.Warning or LogLevel.Debug));
         Assert.All(entries, entry => Assert.IsType<InvalidOperationException>(entry.Exception));
-        Assert.True(entries.Length > 1);
     }
 }
