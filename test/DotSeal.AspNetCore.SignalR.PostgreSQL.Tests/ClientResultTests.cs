@@ -83,7 +83,9 @@ public abstract class ClientResultTests(PostgresFixture postgres, ChannelMode mo
         await Task.Delay(50);
         Assert.False(result.IsCompleted);
 
+        // The clock of the test runs much faster than the database, so it only moves after the commit.
         hold.Release();
+        await TestBus.WaitUntilAsync(() => server.Metrics.Observe("queued_sends") == 0);
         var elapsed = await AdvanceUntilAsync(server, result);
         Assert.InRange(elapsed, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(60));
         var error = await Assert.ThrowsAsync<IOException>(() => result);
@@ -268,8 +270,9 @@ public abstract class ClientResultTests(PostgresFixture postgres, ChannelMode mo
         Assert.False(result.IsCompleted);
         Assert.Equal(0, server1.Published(PostgresChannels.Connection(client.Id)));
 
-        hold.Release();
+        // Read before the request leaves: each channel is delivered on its own, so the request could overtake it.
         Assert.Equal("no answer", await client.ReadTextAsync());
+        hold.Release();
         await AnswerAsync(server2, client, 7);
         Assert.Equal(7, await result.WaitAsync(TestBus.Limit));
     }

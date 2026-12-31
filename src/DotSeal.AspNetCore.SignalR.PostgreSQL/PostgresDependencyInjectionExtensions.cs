@@ -56,6 +56,8 @@ public static class PostgresDependencyInjectionExtensions
         ArgumentNullException.ThrowIfNull(configure);
 
         signalrBuilder.Services.Configure(configure);
+        signalrBuilder.Services.AddMetrics();
+        signalrBuilder.Services.TryAddSingleton<PostgresMetrics>();
         signalrBuilder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<IPostConfigureOptions<PostgresOptions>, PostgresOptionsSetup>());
         signalrBuilder.Services.AddSingleton(typeof(HubLifetimeManager<>), typeof(PostgresHubLifetimeManager<>));
         return signalrBuilder;

@@ -5,7 +5,7 @@ using Npgsql;
 
 namespace DotSeal.AspNetCore.SignalR.PostgreSQL.Internal;
 
-internal sealed class PostgresOptionsSetup(IServiceProvider services) : IPostConfigureOptions<PostgresOptions>
+internal sealed class PostgresOptionsSetup(IServiceProvider services, PostgresMetrics metrics) : IPostConfigureOptions<PostgresOptions>
 {
     private readonly IServiceProvider _services = services;
 
@@ -16,6 +16,8 @@ internal sealed class PostgresOptionsSetup(IServiceProvider services) : IPostCon
         {
             options.DataSource = _services.GetService<NpgsqlDataSource>();
         }
+
+        options.Metrics = metrics;
     }
 
     // Called by the manager's constructor, so it also covers a manager registered by hand. No message may

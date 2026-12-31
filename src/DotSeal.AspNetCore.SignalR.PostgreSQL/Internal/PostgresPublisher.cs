@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Cryptography;
 using Microsoft.Extensions.Logging;
 using Npgsql;
@@ -7,7 +8,7 @@ namespace DotSeal.AspNetCore.SignalR.PostgreSQL.Internal;
 // Sends one batch at a time, in order of arrival, over a connection of its own: one command, one transaction, with
 // everything that arrived while the previous batch ran.
 internal sealed class PostgresPublisher(NpgsqlDataSource dataSource, PostgresChannels channels, string serverName, ChannelMode mode,
-    ILogger logger, TimeProvider timeProvider)
+    PostgresTelemetry telemetry, ILogger logger, TimeProvider timeProvider)
 {
     private const int MaxBatchLength = 1024 * 1024;
     private const int DefaultBatchTimeoutSeconds = 30;
@@ -29,6 +30,7 @@ internal sealed class PostgresPublisher(NpgsqlDataSource dataSource, PostgresCha
 
     // Used only by the loop.
     private bool _failing;
+    private bool _working;
 
     private ulong _lastId = BitConverter.ToUInt64(RandomNumberGenerator.GetBytes(sizeof(ulong)));
 
@@ -47,13 +49,22 @@ internal sealed class PostgresPublisher(NpgsqlDataSource dataSource, PostgresCha
     }
 
     // Completes when the batch that carries the message commits. The server is the destination of an answer.
+    // What it throws, instead of returning in the task, never entered the queue.
     public Task PublishAsync(IReadOnlyList<string> logicalChannels, ReadOnlyMemory<byte> content, string? destinationServer = null,
-        PostgresReceiptRequest? receipt = null)
+        PostgresReceiptRequest? receipt = null, PostgresSend send = default)
     {
-        var item = new Item(timeProvider.GetTimestamp());
+        // The same in every copy, so that a server knows that they are one message.
+        var id = NextId();
+        var traceContext = PostgresTraceContext.Write(send.Activity);
+        var item = new Item(timeProvider.GetTimestamp(), send);
         foreach (var (channel, destinations) in channels.GroupByChannel(logicalChannels, destinationServer))
         {
-            Add(item, channel, destinations, content, receipt);
+            foreach (var payload in NotificationFormat.Split(new PostgresEnvelope(destinations, content, receipt, traceContext).Write(), id))
+            {
+                item.Channels.Add(channel);
+                item.Payloads.Add(payload);
+                item.Length += payload.Length;
+            }
         }
 
         lock (_lock)
@@ -67,6 +78,7 @@ internal sealed class PostgresPublisher(NpgsqlDataSource dataSource, PostgresCha
             }
 
             _queue.Enqueue(item);
+            telemetry.OnSendQueued();
             StartCore();
             Signal();
         }
@@ -132,11 +144,7 @@ internal sealed class PostgresPublisher(NpgsqlDataSource dataSource, PostgresCha
             _queue.Clear();
         }
 
-        foreach (var item in left)
-        {
-            item.Committed.TrySetException(new ObjectDisposedException(GetType().FullName));
-        }
-
+        Complete(left, new ObjectDisposedException(GetType().FullName));
         _ = PostgresSession.CancelAsync(_stop, logger);
         await Task.WhenAny(loop, deadline).ConfigureAwait(false);
     }
@@ -203,6 +211,7 @@ internal sealed class PostgresPublisher(NpgsqlDataSource dataSource, PostgresCha
                         probing = true;
                         await session.ProbeAsync(_stop.Token).ConfigureAwait(false);
                         probing = false;
+                        _working = true;
                     }
                 }
             }
@@ -242,6 +251,7 @@ internal sealed class PostgresPublisher(NpgsqlDataSource dataSource, PostgresCha
     {
         // Only here: a connection that merely opened can fail every batch, as when the role can't call pg_notify.
         _delay.Reset();
+        _working = true;
         if (_failing)
         {
             _failing = false;
@@ -252,6 +262,13 @@ internal sealed class PostgresPublisher(NpgsqlDataSource dataSource, PostgresCha
     // Once when it starts, not at every attempt: a batch with only the check or the wake has no caller to tell.
     private void OnFailed(Exception exception, bool idle)
     {
+        // Once for each connection that worked, and not for each attempt. A role that can't call pg_notify never had one.
+        if (_working)
+        {
+            _working = false;
+            telemetry.OnConnectionFailed(PostgresTelemetry.Publish, exception);
+        }
+
         if (_failing || idle)
         {
             PostgresLog.PublishRetryFailed(logger, exception);
@@ -281,10 +298,7 @@ internal sealed class PostgresPublisher(NpgsqlDataSource dataSource, PostgresCha
             }
         }
 
-        foreach (var item in failed)
-        {
-            item.Committed.TrySetException(exception);
-        }
+        Complete(failed, exception);
     }
 
     private Batch? TakeBatch()
@@ -327,16 +341,7 @@ internal sealed class PostgresPublisher(NpgsqlDataSource dataSource, PostgresCha
     {
         try
         {
-            using var command = new NpgsqlCommand("SELECT count(pg_notify(c, p)) FROM unnest($1, $2) AS t(c, p)", connection);
-            if (command.CommandTimeout == 0)
-            {
-                // Zero is no timeout, and the timeout is what stops the queue from waiting for a server that doesn't answer.
-                command.CommandTimeout = DefaultBatchTimeoutSeconds;
-            }
-
-            command.Parameters.Add(new NpgsqlParameter<string[]> { TypedValue = [.. batch.Channels] });
-            command.Parameters.Add(new NpgsqlParameter<string[]> { TypedValue = [.. batch.Payloads] });
-            await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+            await ExecuteAsync(connection, batch).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -350,45 +355,76 @@ internal sealed class PostgresPublisher(NpgsqlDataSource dataSource, PostgresCha
                 }
             }
 
-            foreach (var item in batch.Items)
-            {
-                item.Committed.TrySetException(ex);
-            }
-
+            Complete(batch.Items, ex);
             throw;
         }
 
         // Only what this batch carried is done. A wake requested while it was in flight stays for the next one: the
         // listener can receive this one and go back to waiting before the commit is seen here.
         batch.Check?.Committed.TrySetResult();
-        foreach (var item in batch.Items)
-        {
-            item.Committed.TrySetResult();
-        }
+        Complete(batch.Items, exception: null);
     }
 
-    private void Add(Item item, string channel, IReadOnlyList<string> destinations, ReadOnlyMemory<byte> content, PostgresReceiptRequest? receipt)
+    private static async Task ExecuteAsync(NpgsqlConnection connection, Batch batch)
     {
-        foreach (var payload in Split(destinations, content, receipt))
+        // The span of the command goes under the first traced send. Only in this method: the loop has no current activity.
+        if (batch.Items.Find(item => item.Send.Activity is { IsAllDataRequested: true }) is { } traced)
         {
-            item.Channels.Add(channel);
-            item.Payloads.Add(payload);
-            item.Length += payload.Length;
+            Activity.Current = traced.Send.Activity;
+        }
+
+        using var command = new NpgsqlCommand("SELECT count(pg_notify(c, p)) FROM unnest($1, $2) AS t(c, p)", connection);
+        if (command.CommandTimeout == 0)
+        {
+            // Zero is no timeout, and the timeout is what stops the queue from waiting for a server that doesn't answer.
+            command.CommandTimeout = DefaultBatchTimeoutSeconds;
+        }
+
+        command.Parameters.Add(new NpgsqlParameter<string[]> { TypedValue = [.. batch.Channels] });
+        command.Parameters.Add(new NpgsqlParameter<string[]> { TypedValue = [.. batch.Payloads] });
+        await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+    }
+
+    // The telemetry goes first, so whoever waits for a message finds it already counted.
+    private void Complete(IReadOnlyList<Item> items, Exception? exception)
+    {
+        try
+        {
+            foreach (var item in items)
+            {
+                telemetry.OnSendEnded(item.Send, timeProvider.GetElapsedTime(item.Enqueued), exception);
+            }
+        }
+        finally
+        {
+            // Even if the logger of the application throws: nobody else would complete them.
+            foreach (var item in items)
+            {
+                if (exception is null)
+                {
+                    item.Committed.TrySetResult();
+                }
+                else
+                {
+                    item.Committed.TrySetException(exception);
+                }
+            }
         }
     }
 
     private void Add(Batch batch, string logicalChannel, ReadOnlyMemory<byte> content)
     {
         batch.Channels.Add(channels.GetChannel(logicalChannel));
-        batch.Payloads.Add(Split([logicalChannel], content)[0]);
+        batch.Payloads.Add(NotificationFormat.Split(new PostgresEnvelope([logicalChannel], content).Write(), NextId())[0]);
     }
 
-    private IReadOnlyList<string> Split(IReadOnlyList<string> destinations, ReadOnlyMemory<byte> content, PostgresReceiptRequest? receipt = null)
-        => NotificationFormat.Split(new PostgresEnvelope(destinations, content, receipt).Write(), Interlocked.Increment(ref _lastId));
+    private ulong NextId() => Interlocked.Increment(ref _lastId);
 
-    private sealed class Item(long enqueued)
+    private sealed class Item(long enqueued, PostgresSend send)
     {
         public long Enqueued { get; } = enqueued;
+
+        public PostgresSend Send { get; } = send;
 
         public List<string> Channels { get; } = [];
 

@@ -7,7 +7,7 @@ namespace DotSeal.AspNetCore.SignalR.PostgreSQL.Internal;
 // Owns the connection that listens. It keeps the channels that are wanted and the ones PostgreSQL confirmed, and each
 // pass takes the second to the first; reconnecting is the same pass from an empty set.
 internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPublisher publisher, PostgresChannels channels, string serverName,
-    ChannelMode mode, Action<string, PostgresEnvelope> deliver, ILogger logger, TimeProvider timeProvider)
+    ChannelMode mode, Action<string, PostgresEnvelope, PostgresReceiveTracker> deliver, PostgresTelemetry telemetry, ILogger logger, TimeProvider timeProvider)
 {
     private const int ChannelsPerCommand = 1000;
     private static readonly TimeSpan ListenTimeout = TimeSpan.FromSeconds(30);
@@ -165,16 +165,17 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
             Exception failure;
             using var connectionStop = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
             var verification = Task.CompletedTask;
+            var receives = new PostgresReceiveTracker(telemetry);
             try
             {
                 var connection = await dataSource.OpenConnectionAsync(_stop.Token).ConfigureAwait(false);
                 var current = session = new PostgresSession(dataSource, connection, listens: true, timeProvider);
-                var reassembler = new NotificationReassembler(logger);
+                var reassembler = new NotificationReassembler(logger, receives);
                 connection.Notification += (_, e) =>
                 {
                     if (!current.IsAbandoned)
                     {
-                        OnNotification(reassembler, e.Payload);
+                        OnNotification(reassembler, receives, e.Payload);
                     }
                 };
 
@@ -182,14 +183,14 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
 
                 // One pass listens to everything wanted by now, so the connection is up. Waiting until nothing changes
                 // could never end while clients keep entering; the loop below takes what arrived meanwhile.
-                await RunPassAsync(session).ConfigureAwait(false);
+                await RunPassAsync(session, receives).ConfigureAwait(false);
                 OnConnected(connection);
                 _check = new PostgresCheck();
                 verification = VerifyAsync(_check, connectionStop.Token);
 
                 while (true)
                 {
-                    while (await RunPassAsync(session).ConfigureAwait(false))
+                    while (await RunPassAsync(session, receives).ConfigureAwait(false))
                     {
                     }
 
@@ -198,7 +199,15 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
                         await beforeWait(connection).ConfigureAwait(false);
                     }
 
-                    var notified = await connection.WaitAsync(IdleTimeout, _stop.Token).ConfigureAwait(false);
+                    var held = receives.BeginWait();
+                    var wait = connection.WaitAsync(IdleTimeout, _stop.Token);
+                    if (!wait.IsCompleted)
+                    {
+                        // No other copy was already here.
+                        receives.ReleaseIfHeld(held);
+                    }
+
+                    var notified = await wait.ConfigureAwait(false);
                     lock (_lock)
                     {
                         _waiting = false;
@@ -207,6 +216,7 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
                     // Before the pass: on a dead connection, LISTEN would take its longer deadline to find out.
                     if (!notified)
                     {
+                        receives.EndWait();
                         await session.ProbeAsync(_stop.Token).ConfigureAwait(false);
                     }
                 }
@@ -214,6 +224,7 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
             catch (Exception ex)
             {
                 failure = ex;
+                receives.EndWait();
                 OnDisconnected(ex);
             }
 
@@ -244,7 +255,7 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
     }
 
     // Returns false when nothing changed since the last one; from then on, a change asks for a wake.
-    private async Task<bool> RunPassAsync(PostgresSession session)
+    private async Task<bool> RunPassAsync(PostgresSession session, PostgresReceiveTracker receives)
     {
         List<string> listen = [];
         List<string> unlisten = [];
@@ -280,6 +291,9 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
             pass = _currentPass = _nextPass;
             _nextPass = NewSource();
         }
+
+        // The commands can take their whole deadline.
+        receives.EndWait();
 
         // The hub's and the server's channels come first when reconnecting.
         listen.Sort((x, y) => IsFixed(y).CompareTo(IsFixed(x)));
@@ -320,7 +334,7 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
         {
             attempt = _attempt;
             first = !_everConnected;
-            _connected = _everConnected = true;
+            _connected = _everConnected = telemetry.IsListening = true;
         }
 
         _delay.Reset();
@@ -345,9 +359,11 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
     {
         TaskCompletionSource attempt;
         bool everConnected;
+        bool wasConnected;
         lock (_lock)
         {
-            _connected = _waiting = _wakeRequested = false;
+            wasConnected = _connected;
+            _connected = _waiting = _wakeRequested = telemetry.IsListening = false;
             _inPass.Clear();
 
             // Whoever was entering enters without waiting, like the ones that were already in.
@@ -370,6 +386,11 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
         if (_stop.IsCancellationRequested)
         {
             return;
+        }
+
+        if (wasConnected)
+        {
+            telemetry.OnConnectionFailed(PostgresTelemetry.Listen, exception);
         }
 
         // Once when it fails, not at every attempt.
@@ -408,7 +429,14 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
         catch (TimeoutException)
         {
             // The deadline can expire together with the answer.
-            if (!check.Received.Task.IsCompleted)
+            bool received;
+            lock (_lock)
+            {
+                received = check.Received.Task.IsCompleted;
+                telemetry.IsListening &= received;
+            }
+
+            if (!received)
             {
                 PostgresLog.CheckNotReceived(logger);
             }
@@ -419,7 +447,7 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
     }
 
     // Npgsql swallows what this throws, so every error is handled here.
-    private void OnNotification(NotificationReassembler reassembler, string payload)
+    private void OnNotification(NotificationReassembler reassembler, PostgresReceiveTracker receives, string payload)
     {
         try
         {
@@ -439,19 +467,25 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
                         OnCheck(envelope.Content);
                         break;
                     default:
-                        deliver(channel, envelope);
+                        deliver(channel, envelope, receives);
                         break;
                 }
             }
         }
         catch (InvalidDataException ex)
         {
+            receives.Fail(PostgresTelemetry.InvalidMessage);
             PostgresLog.MessageDiscarded(logger, ex.Message.TrimEnd('.'));
         }
         catch (Exception ex)
         {
             reassembler.Reset();
+            receives.Fail(PostgresTelemetry.GetErrorType(ex));
             PostgresLog.MessageFailed(logger, ex);
+        }
+        finally
+        {
+            receives.EndNotification();
         }
     }
 
@@ -460,7 +494,15 @@ internal sealed class PostgresListener(NpgsqlDataSource dataSource, PostgresPubl
         var (sender, senderMode) = PostgresEnvelope.ReadCheck(content);
         if (sender == serverName)
         {
-            if (_check?.Received.TrySetResult() == true)
+            bool received;
+            lock (_lock)
+            {
+                // Late is still an answer: from here on, this server is known to hear.
+                received = _check?.Received.TrySetResult() == true;
+                telemetry.IsListening |= received && _connected;
+            }
+
+            if (received)
             {
                 PostgresLog.CheckReceived(logger);
             }

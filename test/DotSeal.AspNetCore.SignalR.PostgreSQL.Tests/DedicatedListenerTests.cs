@@ -101,6 +101,27 @@ public sealed class DedicatedListenerTests(PostgresFixture postgres)
         Assert.InRange(bus.Commands.Count(command => command.IsListen) - before, 2, 4);
     }
 
+    // The receiver takes copies with the same identifier as one message. The next message has another.
+    [Theory]
+    [InlineData(100)]
+    [InlineData(12_000)]
+    public async Task EveryCopyOfAMessageHasTheSameIdentifier(int length)
+    {
+        await using var bus = new TestBus(postgres, _prefix, ChannelMode.Dedicated);
+
+        await bus.Bus.PublishAsync(["group:a", "group:b", "group:c"], new byte[length]).WaitAsync(TestBus.Limit);
+        await bus.Bus.PublishAsync(["group:a"], new byte[length]).WaitAsync(TestBus.Limit);
+
+        string[] channels = ["group:a", "group:b", "group:c"];
+        var sent = bus.Commands.SelectMany(command => command.Channels.Zip(command.Payloads))
+            .Where(notification => channels.Select(channel => bus.Channels.GetChannel(channel)).Contains(notification.First))
+            .Select(notification => notification.Second.Substring(1, NotificationFormat.IdLength))
+            .ToArray();
+        var parts = sent.Length / 4;
+        Assert.Single(sent[..(3 * parts)].Distinct());
+        Assert.NotEqual(sent[0], sent[^1]);
+    }
+
     [Fact]
     public async Task ReconnectsInChunks()
     {

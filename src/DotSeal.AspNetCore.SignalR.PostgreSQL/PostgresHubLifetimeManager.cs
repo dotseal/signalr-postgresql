@@ -74,7 +74,8 @@ public class PostgresHubLifetimeManager<THub> : HubLifetimeManager<THub>, IDispo
         PostgresLog.ConnectingToEndpoints(_logger, GetEndpoints(dataSource), _serverName);
 
         _ackHandler = new AckHandler(timeProvider);
-        _bus = new PostgresBus(dataSource, options.Value.ChannelPrefix, hubName, _serverName, options.Value.ChannelMode, _logger, timeProvider);
+        _bus = new PostgresBus(dataSource, options.Value.ChannelPrefix, hubName, _serverName, options.Value.ChannelMode, _logger, timeProvider,
+            metrics: options.Value.Metrics);
         _bus.Subscribe(PostgresChannels.All, OnAllAsync);
         _bus.Subscribe(PostgresChannels.Groups, OnGroupCommandAsync);
         _bus.Subscribe(PostgresChannels.Ack, OnAckAsync);
@@ -142,14 +143,14 @@ public class PostgresHubLifetimeManager<THub> : HubLifetimeManager<THub>, IDispo
     public override Task SendAllAsync(string methodName, object?[] args, CancellationToken cancellationToken = default)
     {
         var message = _protocol.WriteInvocation(methodName, args);
-        return _bus.PublishAsync([PostgresChannels.All], message);
+        return _bus.PublishAsync([PostgresChannels.All], message, PostgresOperations.SendAll);
     }
 
     /// <inheritdoc />
     public override Task SendAllExceptAsync(string methodName, object?[] args, IReadOnlyList<string> excludedConnectionIds, CancellationToken cancellationToken = default)
     {
         var message = _protocol.WriteInvocation(methodName, args, excludedConnectionIds: excludedConnectionIds);
-        return _bus.PublishAsync([PostgresChannels.All], message);
+        return _bus.PublishAsync([PostgresChannels.All], message, PostgresOperations.SendAll);
     }
 
     /// <inheritdoc />
@@ -166,7 +167,7 @@ public class PostgresHubLifetimeManager<THub> : HubLifetimeManager<THub>, IDispo
         }
 
         var message = _protocol.WriteInvocation(methodName, args);
-        return _bus.PublishAsync([PostgresChannels.Connection(connectionId)], message);
+        return _bus.PublishAsync([PostgresChannels.Connection(connectionId)], message, PostgresOperations.SendConnection);
     }
 
     /// <inheritdoc />
@@ -175,7 +176,7 @@ public class PostgresHubLifetimeManager<THub> : HubLifetimeManager<THub>, IDispo
         ArgumentNullException.ThrowIfNull(connectionIds);
 
         var message = _protocol.WriteInvocation(methodName, args);
-        return _bus.PublishAsync([.. connectionIds.Select(PostgresChannels.Connection)], message);
+        return _bus.PublishAsync([.. connectionIds.Select(PostgresChannels.Connection)], message, PostgresOperations.SendConnections);
     }
 
     /// <inheritdoc />
@@ -184,7 +185,7 @@ public class PostgresHubLifetimeManager<THub> : HubLifetimeManager<THub>, IDispo
         ArgumentNullException.ThrowIfNull(groupName);
 
         var message = _protocol.WriteInvocation(methodName, args);
-        return _bus.PublishAsync([PostgresChannels.Group(groupName)], message);
+        return _bus.PublishAsync([PostgresChannels.Group(groupName)], message, PostgresOperations.SendGroup);
     }
 
     /// <inheritdoc />
@@ -193,7 +194,7 @@ public class PostgresHubLifetimeManager<THub> : HubLifetimeManager<THub>, IDispo
         ArgumentNullException.ThrowIfNull(groupNames);
 
         var message = _protocol.WriteInvocation(methodName, args);
-        return _bus.PublishAsync([.. groupNames.Where(name => !string.IsNullOrEmpty(name)).Select(PostgresChannels.Group)], message);
+        return _bus.PublishAsync([.. groupNames.Where(name => !string.IsNullOrEmpty(name)).Select(PostgresChannels.Group)], message, PostgresOperations.SendGroups);
     }
 
     /// <inheritdoc />
@@ -202,14 +203,14 @@ public class PostgresHubLifetimeManager<THub> : HubLifetimeManager<THub>, IDispo
         ArgumentNullException.ThrowIfNull(groupName);
 
         var message = _protocol.WriteInvocation(methodName, args, excludedConnectionIds: excludedConnectionIds);
-        return _bus.PublishAsync([PostgresChannels.Group(groupName)], message);
+        return _bus.PublishAsync([PostgresChannels.Group(groupName)], message, PostgresOperations.SendGroup);
     }
 
     /// <inheritdoc />
     public override Task SendUserAsync(string userId, string methodName, object?[] args, CancellationToken cancellationToken = default)
     {
         var message = _protocol.WriteInvocation(methodName, args);
-        return _bus.PublishAsync([PostgresChannels.User(userId)], message);
+        return _bus.PublishAsync([PostgresChannels.User(userId)], message, PostgresOperations.SendUser);
     }
 
     /// <inheritdoc />
@@ -221,7 +222,7 @@ public class PostgresHubLifetimeManager<THub> : HubLifetimeManager<THub>, IDispo
         }
 
         var message = _protocol.WriteInvocation(methodName, args);
-        return _bus.PublishAsync([.. userIds.Where(id => !string.IsNullOrEmpty(id)).Select(PostgresChannels.User)], message);
+        return _bus.PublishAsync([.. userIds.Where(id => !string.IsNullOrEmpty(id)).Select(PostgresChannels.User)], message, PostgresOperations.SendUsers);
     }
 
     /// <inheritdoc />
@@ -364,7 +365,7 @@ public class PostgresHubLifetimeManager<THub> : HubLifetimeManager<THub>, IDispo
 
         // Send Add/Remove Group to other servers and wait for an ack or timeout
         var message = PostgresProtocol.WriteGroupCommand(new PostgresGroupCommand(id, _serverName, action, groupName, connectionId));
-        await WaitForAckAsync(id, ack, _bus.PublishAsync([PostgresChannels.Groups], message), GroupAckTimeout).ConfigureAwait(false);
+        await WaitForAckAsync(id, ack, _bus.PublishAsync([PostgresChannels.Groups], message, PostgresOperations.ChangeGroup), GroupAckTimeout).ConfigureAwait(false);
     }
 
     // Ends when the other server has the message in the client's queue, or with the result, which can come first and is also
@@ -383,7 +384,8 @@ public class PostgresHubLifetimeManager<THub> : HubLifetimeManager<THub>, IDispo
 
         var id = Interlocked.Increment(ref _internalAckId);
         var ack = _ackHandler.CreateAck(id);
-        var publish = _bus.PublishAsync([PostgresChannels.Connection(connectionId)], message, new PostgresReceiptRequest(_serverName, id));
+        var publish = _bus.PublishAsync([PostgresChannels.Connection(connectionId)], message, PostgresOperations.InvokeConnection,
+            new PostgresReceiptRequest(_serverName, id));
         var receipt = WaitForAckAsync(id, ack, publish, ReceiptTimeout);
 
         if (await Task.WhenAny(result, receipt).ConfigureAwait(false) == result)
@@ -745,11 +747,15 @@ public class PostgresHubLifetimeManager<THub> : HubLifetimeManager<THub>, IDispo
         }
     }
 
-    private static NpgsqlDataSource CreateDataSource(string connectionString, string hubName)
+    internal static NpgsqlDataSource CreateDataSource(string connectionString, string hubName)
     {
         // The name identifies the pool in the metrics of Npgsql.
         var builder = new NpgsqlDataSourceBuilder(connectionString) { Name = $"{ApplicationName}:{hubName}" };
         builder.ConnectionStringBuilder.ApplicationName ??= ApplicationName;
+
+        // The loops of the backplane have no current activity, so only the command of a traced message has one. The probe,
+        // LISTEN and UNLISTEN would each be a trace of their own.
+        builder.ConfigureTracing(static tracing => tracing.ConfigureCommandFilter(static _ => Activity.Current is not null));
         return builder.Build();
     }
 

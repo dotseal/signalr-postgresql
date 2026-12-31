@@ -106,7 +106,7 @@ builder.Services.AddSingleton<HubLifetimeManager<ChatHub>, PostgresHubLifetimeMa
 - **Npgsql can record it too.** Don't turn on `Log Parameters` or `EnableParameterLogging()` in production.
 - Messages aren't encrypted or signed. Use TLS between the servers and the database.
 
-The backplane never writes message content or the connection string to its own log. To report a vulnerability, see [SECURITY.md](https://github.com/dotseal/signalr-postgresql/blob/main/SECURITY.md).
+The backplane never writes message content or the connection string to its own log. Its metrics and spans don't have them either, nor the name of a user, group, connection, or channel, and the baggage of a trace isn't sent to the other servers. The spans of Npgsql have the text of its errors, which can include an address or a value. To report a vulnerability, see [SECURITY.md](https://github.com/dotseal/signalr-postgresql/blob/main/SECURITY.md).
 
 ## Operate
 
@@ -119,6 +119,8 @@ Alert on these events of the category `DotSeal.AspNetCore.SignalR.PostgreSQL.Pos
 | `CheckNotReceived` | Notifications don't arrive, usually because of a pooler |
 | `ChannelModeMismatch` | Another server uses a different `ChannelMode` |
 
+With metrics, alert also when `dotseal.signalr.postgresql.active_listeners` stays at 0 for more than a minute. A shorter time isn't enough: behind a pooler that drops notifications, it goes back to 1 for 30 seconds on each new connection.
+
 - **A connection that dies without notice** takes about 35 seconds to be noticed. Clients stay connected and receive nothing from other servers meanwhile.
 - **PostgreSQL has a single lock for `NOTIFY` in the whole instance.** A transaction that calls `NOTIFY` holds it until its commit ends, synchronous replication included, and everyone else waits, for up to about 30 seconds when a client connects or joins a group with `Dedicated`. Take `NOTIFY` out of long transactions, or use another instance. Look for `wait_event_type = 'Lock'` and `wait_event = 'object'` in `pg_stat_activity`.
 - **The queue of `NOTIFY` holds 8 GB by default, and every send fails when it is full.** A session that ran `LISTEN` and left a transaction open, or stopped reading, holds the queue. Watch `pg_notification_queue_usage()`, and end the session with the old `xact_start`, or the one with `wait_event = 'ClientWrite'`.
@@ -128,18 +130,53 @@ The backplane wasn't tested with managed PostgreSQL services, with RDS Proxy, or
 
 ### Logs, metrics and traces
 
-The backplane writes to the logs of the application, and has no metrics or traces of its own. Npgsql and SignalR have some, which work with the backplane. With the `OpenTelemetry.Extensions.Hosting` package:
+The backplane writes to the logs of the application. Its metrics and traces have the name of the package, and Npgsql and SignalR have their own. With the `OpenTelemetry.Extensions.Hosting` package:
 
 ```csharp
 builder.Services.AddOpenTelemetry()
-    .WithMetrics(metrics => metrics.AddMeter("Npgsql", "Microsoft.AspNetCore.Http.Connections"))
-    .WithTracing(tracing => tracing.AddSource("Npgsql", "Microsoft.AspNetCore.SignalR.Server"));
+    .WithMetrics(metrics => metrics.AddMeter("DotSeal.AspNetCore.SignalR.PostgreSQL", "Npgsql", "Microsoft.AspNetCore.Http.Connections"))
+    .WithTracing(tracing => tracing.AddSource("DotSeal.AspNetCore.SignalR.PostgreSQL", "Npgsql", "Microsoft.AspNetCore.SignalR.Server"));
 ```
 
 Add an exporter to each of them.
 
-- **Metrics:** with a connection string, the pool of each hub is named `DotSeal.SignalR:<hub>`, such as `DotSeal.SignalR:ChatHub`, in `db.client.connection.pool.name`.
-- **Traces:** the spans of the commands that the backplane sends to PostgreSQL aren't linked to the hub method that caused them, nor to the server that receives the message. The check of an idle connection, every 30 seconds, also creates a span.
+#### Metrics
+
+The names start with `dotseal.signalr.postgresql.`, and every metric has the hub in `dotseal.signalr.hub`.
+
+| Metric | Type | What it says | Other attributes |
+|---|---|---|---|
+| `sent_messages` | Counter | Messages that PostgreSQL committed or that failed | `dotseal.signalr.postgresql.operation`, `error.type` |
+| `received_messages` | Counter | Messages that this server delivered or discarded | `dotseal.signalr.postgresql.operation`, `error.type` |
+| `send.duration` | Histogram, in seconds | Time from the call to the commit or the failure, with the wait in the queue | `error.type` |
+| `queued_sends` | UpDownCounter | Messages waiting for the commit | |
+| `queued_deliveries` | UpDownCounter | Deliveries waiting for the clients of this server. It grows with a slow client | |
+| `active_listeners` | UpDownCounter | 1 while this server receives notifications, and 0 while it doesn't | |
+| `connection_failures` | Counter | Connections that worked and were lost | `dotseal.signalr.postgresql.connection.role` (`listen` or `publish`), `error.type` |
+
+- **The operation** is the kind of send, and never its destination:
+
+  | Operation | In | What the application did |
+  |---|---|---|
+  | `send_all`, `send_group`, `send_user`, `send_connection` | sent and received | Sent to all, or to one group, user or connection. The variants with `Except` are included |
+  | `send_groups`, `send_users`, `send_connections` | sent | Sent to a list. Each server receives it as `send_group`, `send_user` or `send_connection` |
+  | `invoke_connection` | sent and received | Asked a client for a result |
+  | `change_group` | sent | Added a connection of another server to a group, or removed it. It isn't a message to clients, so leave it out when you add up what was sent |
+
+- **`error.type` is only on failures.** It is the SQLSTATE when PostgreSQL answered with an error, and otherwise the type of the exception. A received message that was discarded has `invalid_message`, when it can't be read, or `unsupported_version`, when a server with another message format sent it. One discarded before it was read has no operation.
+- **PostgreSQL also delivers a message to the server that sent it,** so `received_messages` includes the server's own messages.
+- **A received message doesn't prove that a client got it.** A failure to write to a client is only logged.
+- With a connection string, the pool of each hub is named `DotSeal.SignalR:<hub>`, such as `DotSeal.SignalR:ChatHub`, in `db.client.connection.pool.name`.
+
+#### Traces
+
+Each message has a `send` span inside the hub method that sent it, and a `receive` span on each server that delivers it.
+
+- **The receive is in another trace, with a link to the send.** With sampling, one of the two can be missing.
+- **The receive ends when the slowest client has taken the message.** With `Dedicated`, a message to several destinations on one server can reach some of them after the receive has ended. It is delivered, but the span doesn't show it.
+- **The commands of the backplane appear inside the send,** and only with the source of the backplane added. The command of a batch is in the first traced message of the batch. The commands that the backplane runs by itself, such as the check of an idle connection, don't appear.
+- **Opening a connection always has a span.** While the database is down, there is one for each attempt.
+- **With your own `NpgsqlDataSource`, its tracing options apply,** so the commands that the backplane runs by itself appear too.
 
 ## Native AOT
 

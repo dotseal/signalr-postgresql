@@ -1,3 +1,4 @@
+using DotSeal.AspNetCore.SignalR.PostgreSQL.Internal;
 using Npgsql;
 
 namespace DotSeal.AspNetCore.SignalR.PostgreSQL;
@@ -42,4 +43,7 @@ public class PostgresOptions
     /// <see cref="ChannelMode.Shared"/>, and a warning is logged.
     /// </remarks>
     public ChannelMode ChannelMode { get; set; } = ChannelMode.Dedicated;
+
+    // Set by AddPostgres. The public constructor of the manager only receives these options.
+    internal PostgresMetrics? Metrics { get; set; }
 }

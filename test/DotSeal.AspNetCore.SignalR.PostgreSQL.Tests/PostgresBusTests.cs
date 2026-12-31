@@ -318,8 +318,9 @@ public abstract class PostgresBusTests(PostgresFixture postgres, ChannelMode mod
         var logger = new RecordingLogger();
         var server = Guid.NewGuid().ToString("N");
         var channels = new PostgresChannels(_prefix, "TestHub", server, mode);
-        var publisher = new PostgresPublisher(there, channels, server, mode, logger, time);
-        var listener = new PostgresListener(here, publisher, channels, server, mode, (_, _) => { }, logger, time);
+        using var telemetry = new PostgresTelemetry(PostgresMetrics.Shared, "TestHub", logger);
+        var publisher = new PostgresPublisher(there, channels, server, mode, telemetry, logger, time);
+        var listener = new PostgresListener(here, publisher, channels, server, mode, (_, _, _) => { }, telemetry, logger, time);
         try
         {
             await listener.ConnectAsync().WaitAsync(TestBus.Limit);

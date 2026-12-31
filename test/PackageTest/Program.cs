@@ -1,4 +1,6 @@
-// An application that uses the package as it is published. Runs with the runtime and as a native executable.
+// An application that uses the package as it is published. Runs with the runtime and as a native executable. With PREVIOUS, the
+// path of this application built with an earlier version of the package, that one is the second server.
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Text.Json.Serialization;
 using DotSeal.AspNetCore.SignalR.PostgreSQL;
@@ -9,26 +11,66 @@ var connectionString = Environment.GetEnvironmentVariable("CONNECTION_STRING")
     ?? throw new InvalidOperationException("Set CONNECTION_STRING.");
 var limit = TimeSpan.FromSeconds(30);
 
+// The second server of another process: writes its address, and stops when its input ends.
+if (args is ["serve", var servedMode])
+{
+    await using var server = await StartServerAsync(Enum.Parse<ChannelMode>(servedMode));
+    Console.WriteLine(server.Urls.Single());
+    await Console.In.ReadToEndAsync();
+    await server.StopAsync();
+    return;
+}
+
+var previous = Environment.GetEnvironmentVariable("PREVIOUS") is { Length: > 0 } path ? path : null;
 foreach (var mode in new[] { ChannelMode.Dedicated, ChannelMode.Shared })
 {
+    using var telemetry = new Telemetry();
     await using var server1 = await StartServerAsync(mode);
-    await using var server2 = await StartServerAsync(mode);
+    await using var server2 = previous is null ? await StartServerAsync(mode) : null;
+    using var other = previous is null ? null : StartPrevious(previous, mode);
+    var url1 = server1.Urls.Single();
+    var url2 = server2?.Urls.Single() ?? await other!.StandardOutput.ReadLineAsync().WaitAsync(limit) ?? throw new InvalidOperationException("The other server didn't start.");
+
+    // Alone, one direction is enough. With an earlier version, each one sends to the other.
+    await ExchangeAsync(url1, url2);
+    if (previous is not null)
+    {
+        await ExchangeAsync(url2, url1);
+    }
+
+    await telemetry.CheckAsync(alone: previous is null, limit);
+    Console.WriteLine($"{mode}: passed on .NET {Environment.Version}, {(RuntimeFeature.IsDynamicCodeCompiled ? "JIT" : "native")}{(previous is null ? "" : ", with the previous version")}");
+
+    // Stopped one by one, so that every disconnection ends before the services are gone.
+    await server1.StopAsync();
+    if (server2 is not null)
+    {
+        await server2.StopAsync();
+    }
+
+    if (other is not null)
+    {
+        other.StandardInput.Close();
+        await other.WaitForExitAsync().WaitAsync(limit);
+    }
+}
+
+async Task ExchangeAsync(string callerUrl, string otherUrl)
+{
     var received = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-    await using var caller = await StartClientAsync(server1, _ => { });
-    await using var other = await StartClientAsync(server2, message => received.TrySetResult(message));
+    await using var caller = await StartClientAsync(callerUrl, _ => { });
+    await using var other = await StartClientAsync(otherUrl, message => received.TrySetResult(message));
 
     await caller.InvokeAsync("Join", other.ConnectionId, "group").WaitAsync(limit);
     await caller.InvokeAsync("SendToGroup", "group", "hello").WaitAsync(limit);
     Expect("hello", await received.Task.WaitAsync(limit));
     Expect("echo:hello", await caller.InvokeAsync<string>("Ask", other.ConnectionId, "hello").WaitAsync(limit));
-    Console.WriteLine($"{mode}: passed on .NET {Environment.Version}, {(RuntimeFeature.IsDynamicCodeCompiled ? "JIT" : "native")}");
-
-    // Stopped one by one, so that every disconnection ends before the services are gone.
     await caller.StopAsync();
     await other.StopAsync();
-    await server1.StopAsync();
-    await server2.StopAsync();
 }
+
+static Process StartPrevious(string path, ChannelMode mode)
+    => Process.Start(new ProcessStartInfo("dotnet", [path, "serve", mode.ToString()]) { RedirectStandardInput = true, RedirectStandardOutput = true })!;
 
 static void Expect(string expected, string actual)
 {
@@ -52,10 +94,10 @@ async Task<WebApplication> StartServerAsync(ChannelMode mode)
     return app;
 }
 
-async Task<HubConnection> StartClientAsync(WebApplication server, Action<string> onMessage)
+async Task<HubConnection> StartClientAsync(string url, Action<string> onMessage)
 {
     var connection = new HubConnectionBuilder()
-        .WithUrl(server.Urls.Single() + "/hub")
+        .WithUrl(url + "/hub")
         .AddJsonProtocol(options => options.PayloadSerializerOptions.TypeInfoResolverChain.Insert(0, AppJsonContext.Default))
         .Build();
     connection.On("Message", onMessage);

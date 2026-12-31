@@ -95,6 +95,14 @@ internal ref struct MsgPackReader(ReadOnlyMemory<byte> data)
         return (byte)value;
     }
 
+    // A whole item as it was written, for whoever interprets it later.
+    public ReadOnlyMemory<byte> ReadItem()
+    {
+        var start = _position;
+        Skip();
+        return _data[start.._position];
+    }
+
     // Skips a whole unknown item without recursion, by counting the values that are still missing.
     public void Skip()
     {
