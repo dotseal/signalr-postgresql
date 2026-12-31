@@ -11,13 +11,13 @@ internal sealed class TestBus : IAsyncDisposable
     private const string HubName = "TestHub";
 
     public TestBus(PostgresFixture? postgres, string prefix, ChannelMode mode, TimeSpan? idleTimeout = null, bool manualTime = false,
-        string? connectionString = null)
+        string? connectionString = null, NpgsqlDataSource? dataSource = null)
     {
-        DataSource = Tap.CreateDataSource(connectionString ?? postgres!.ConnectionString);
+        DataSource = dataSource ?? Tap.CreateDataSource(connectionString ?? postgres!.ConnectionString);
         Channels = new PostgresChannels(prefix, HubName, ServerName, mode);
         Tap.Executing = OnExecuting;
         Tap.Executed = command => Executed?.Invoke(command);
-        Bus = new PostgresBus(DataSource, prefix, HubName, ServerName, mode, Logger, manualTime ? Time : null, idleTimeout);
+        Bus = new PostgresBus(DataSource, prefix, HubName, ServerName, mode, Logger, manualTime ? Time : null, idleTimeout, Metrics.Metrics);
     }
 
     public string ServerName { get; } = Guid.NewGuid().ToString("N");
@@ -25,6 +25,8 @@ internal sealed class TestBus : IAsyncDisposable
     public CommandTap Tap { get; } = new();
 
     public RecordingLogger Logger { get; } = new();
+
+    public MetricRecorder Metrics { get; } = new();
 
     public ManualTimeProvider Time { get; } = new();
 
@@ -78,6 +80,7 @@ internal sealed class TestBus : IAsyncDisposable
         await Time.ExpireStopAsync(Bus.DisposeAsync().AsTask());
         await DataSource.DisposeAsync();
         Tap.Dispose();
+        Metrics.Dispose();
     }
 
     private void OnExecuting(CommandTap.Command command)
@@ -85,4 +88,11 @@ internal sealed class TestBus : IAsyncDisposable
         Commands.Enqueue(command);
         Executing?.Invoke(command);
     }
+}
+
+internal static class TestBusExtensions
+{
+    // For the tests where the operation doesn't matter.
+    public static Task PublishAsync(this PostgresBus bus, IReadOnlyList<string> channels, ReadOnlyMemory<byte> content, PostgresReceiptRequest? receipt = null)
+        => bus.PublishAsync(channels, content, PostgresOperations.SendAll, receipt);
 }

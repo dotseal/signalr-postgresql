@@ -7,9 +7,10 @@ namespace DotSeal.AspNetCore.SignalR.PostgreSQL.Internal;
 // Joins the parts of one message at a time: the publisher's transaction keeps them together in the
 // notification queue. Anyone connected to the database can send text here, so nothing is trusted, and memory
 // grows only with the data that arrives, never with a declared count.
-internal sealed class NotificationReassembler(ILogger logger)
+internal sealed class NotificationReassembler(ILogger logger, PostgresReceiveTracker? receives = null)
 {
     private readonly ILogger _logger = logger;
+    private readonly PostgresReceiveTracker? _receives = receives;
 
     private ArrayBufferWriter<byte>? _message;
     private string? _id;
@@ -29,6 +30,7 @@ internal sealed class NotificationReassembler(ILogger logger)
 
         if (payload.Length < NotificationFormat.HeaderLength)
         {
+            _receives?.Fail(id: null, PostgresTelemetry.InvalidMessage);
             PostgresLog.MessageDiscarded(_logger, "the text is shorter than the header");
             return null;
         }
@@ -38,6 +40,7 @@ internal sealed class NotificationReassembler(ILogger logger)
             || !TryReadCount(payload, NotificationFormat.TotalOffset, out var total)
             || index >= total)
         {
+            _receives?.Fail(id: null, PostgresTelemetry.InvalidMessage);
             PostgresLog.MessageDiscarded(_logger, "the part index or count is invalid");
             return null;
         }
@@ -49,6 +52,7 @@ internal sealed class NotificationReassembler(ILogger logger)
                 Discard(_id!, "a new message started before the previous one finished");
             }
 
+            _receives?.Start(id);
             _discardedId = null;
             _message = new ArrayBufferWriter<byte>();
             _id = id;
@@ -109,6 +113,7 @@ internal sealed class NotificationReassembler(ILogger logger)
         if (id != _discardedId)
         {
             _discardedId = id;
+            _receives?.Fail(id, PostgresTelemetry.InvalidMessage);
             PostgresLog.MessageDiscarded(_logger, reason);
         }
     }
@@ -117,6 +122,7 @@ internal sealed class NotificationReassembler(ILogger logger)
     {
         if (payload.Length == 0)
         {
+            _receives?.Fail(id: null, PostgresTelemetry.InvalidMessage);
             PostgresLog.MessageDiscarded(_logger, "the text is empty");
             return;
         }
@@ -126,6 +132,7 @@ internal sealed class NotificationReassembler(ILogger logger)
         if (id is null || id != _discardedId)
         {
             _discardedId = id;
+            _receives?.Fail(id, PostgresTelemetry.UnsupportedVersion);
             PostgresLog.UnknownFormatVersion(_logger, payload[0]);
         }
     }

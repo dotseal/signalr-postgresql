@@ -23,7 +23,7 @@ internal sealed class TestManager : IDisposable
         DataSource = Tap.CreateDataSource(connectionString ?? postgres.ConnectionString);
         Manager = new PostgresHubLifetimeManager<Hub>(
             Logger,
-            Options.Create(new PostgresOptions { DataSource = DataSource, ChannelPrefix = prefix, ChannelMode = mode }),
+            Options.Create(new PostgresOptions { DataSource = DataSource, ChannelPrefix = prefix, ChannelMode = mode, Metrics = Metrics.Metrics }),
             new TestHubProtocolResolver([jsonProtocol ?? new NewtonsoftJsonHubProtocol(), new MessagePackHubProtocol()]),
             Options.Create(new HubOptions { SupportedProtocols = ["json", "messagepack"] }),
             Options.Create(new HubOptions<Hub>()),
@@ -33,6 +33,8 @@ internal sealed class TestManager : IDisposable
     public CommandTap Tap { get; } = new();
 
     public RecordingLogger Logger { get; } = new();
+
+    public MetricRecorder Metrics { get; } = new();
 
     public ManualTimeProvider Time { get; } = new();
 
@@ -75,5 +77,6 @@ internal sealed class TestManager : IDisposable
         Time.ExpireStopAsync(StopAsync()).GetAwaiter().GetResult();
         DataSource.Dispose();
         Tap.Dispose();
+        Metrics.Dispose();
     }
 }

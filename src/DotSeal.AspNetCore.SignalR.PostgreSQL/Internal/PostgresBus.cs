@@ -12,6 +12,7 @@ internal sealed class PostgresBus : IAsyncDisposable
     private readonly ILogger _logger;
     private readonly TimeProvider _timeProvider;
     private readonly PostgresChannels _channels;
+    private readonly PostgresTelemetry _telemetry;
 
     // Guards the queues and keeps the order of the calls in the listener. The listener's lock is taken inside it.
     private readonly Lock _lock = new();
@@ -19,7 +20,7 @@ internal sealed class PostgresBus : IAsyncDisposable
     private volatile bool _stopping;
 
     public PostgresBus(NpgsqlDataSource dataSource, string? channelPrefix, string hubName, string serverName, ChannelMode mode, ILogger logger,
-        TimeProvider? timeProvider = null, TimeSpan? idleTimeout = null)
+        TimeProvider? timeProvider = null, TimeSpan? idleTimeout = null, PostgresMetrics? metrics = null)
     {
         timeProvider ??= TimeProvider.System;
         if (dataSource is NpgsqlMultiHostDataSource hosts)
@@ -32,8 +33,9 @@ internal sealed class PostgresBus : IAsyncDisposable
         _logger = logger;
         _timeProvider = timeProvider;
         _channels = new PostgresChannels(channelPrefix, hubName, serverName, mode);
-        Publisher = new PostgresPublisher(dataSource, _channels, serverName, mode, logger, timeProvider) { IdleTimeout = idle };
-        Listener = new PostgresListener(dataSource, Publisher, _channels, serverName, mode, Deliver, logger, timeProvider) { IdleTimeout = idle };
+        _telemetry = new PostgresTelemetry(metrics ?? PostgresMetrics.Shared, hubName);
+        Publisher = new PostgresPublisher(dataSource, _channels, serverName, mode, _telemetry, logger, timeProvider) { IdleTimeout = idle };
+        Listener = new PostgresListener(dataSource, Publisher, _channels, serverName, mode, Deliver, _telemetry, logger, timeProvider) { IdleTimeout = idle };
     }
 
     internal PostgresPublisher Publisher { get; }
@@ -61,15 +63,26 @@ internal sealed class PostgresBus : IAsyncDisposable
     // Also while reconnecting: completes, or fails, with the attempt that is running or the next one.
     public Task WhenConnectedAsync() => Listener.WhenConnectedAsync();
 
-    public Task PublishAsync(IReadOnlyList<string> channels, ReadOnlyMemory<byte> content, PostgresReceiptRequest? receipt = null)
+    // The operation is one of PostgresOperations.
+    public Task PublishAsync(IReadOnlyList<string> channels, ReadOnlyMemory<byte> content, string operation, PostgresReceiptRequest? receipt = null)
     {
-        ObjectDisposedException.ThrowIf(_stopping, this);
-        return PublishCoreAsync(channels, content, serverName: null, receipt);
+        // An empty list, as of users, sends nothing.
+        var send = channels.Count == 0 ? default : _telemetry.StartSend(operation, content.Length, channels.Count);
+        try
+        {
+            ObjectDisposedException.ThrowIf(_stopping, this);
+            return PublishCoreAsync(channels, content, serverName: null, receipt, send);
+        }
+        catch (Exception ex) when (send.Operation is not null)
+        {
+            _telemetry.OnSendRefused(send, ex);
+            throw;
+        }
     }
 
     // An ack or a result, for the server that asked. Unlike a message, it still leaves while this server stops.
     public Task AnswerAsync(string channel, ReadOnlyMemory<byte> content, string serverName)
-        => PublishCoreAsync([channel], content, serverName, receipt: null);
+        => PublishCoreAsync([channel], content, serverName, receipt: null, send: default);
 
     // Accepting runs in the listener for each message, right before it enters the queue, so it can't wait for anything.
     public void Subscribe(string channel, Func<PostgresEnvelope, Task> handler, Action<PostgresEnvelope>? accepting = null)
@@ -77,7 +90,7 @@ internal sealed class PostgresBus : IAsyncDisposable
         Trace(PostgresLog.Subscribing, channel);
         lock (_lock)
         {
-            _queues.Add(channel, new PostgresMessageQueue(handler, _logger) { Accepting = accepting });
+            _queues.Add(channel, new PostgresMessageQueue(handler, _telemetry, _logger) { Accepting = accepting });
             Listener.Add(channel);
         }
     }
@@ -146,19 +159,22 @@ internal sealed class PostgresBus : IAsyncDisposable
 
             _queues.Clear();
         }
+
+        _telemetry.Dispose();
     }
 
-    private Task PublishCoreAsync(IReadOnlyList<string> channels, ReadOnlyMemory<byte> content, string? serverName, PostgresReceiptRequest? receipt)
+    private Task PublishCoreAsync(IReadOnlyList<string> channels, ReadOnlyMemory<byte> content, string? serverName, PostgresReceiptRequest? receipt,
+        PostgresSend send)
     {
         foreach (var channel in channels)
         {
             Trace(PostgresLog.PublishToChannel, channel, serverName);
         }
 
-        return Publisher.PublishAsync(channels, content, serverName, receipt);
+        return Publisher.PublishAsync(channels, content, serverName, receipt, send);
     }
 
-    private void Deliver(string channel, PostgresEnvelope message)
+    private void Deliver(string channel, PostgresEnvelope message, PostgresReceiveTracker receives)
     {
         lock (_lock)
         {
@@ -171,7 +187,7 @@ internal sealed class PostgresBus : IAsyncDisposable
             {
                 Trace(PostgresLog.ReceivedFromChannel, channel);
                 queue.Accepting?.Invoke(message);
-                queue.Add(message);
+                queue.Add(message, receives.Accept(channel, message));
             }
         }
     }
