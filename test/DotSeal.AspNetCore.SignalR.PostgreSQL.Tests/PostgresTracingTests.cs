@@ -48,9 +48,13 @@ public sealed class DedicatedPostgresTracingTests(PostgresFixture postgres) : Po
         await sender.Bus.AnswerAsync(PostgresChannels.Ack, new byte[] { 0 }, bus.ServerName).WaitAsync(TestBus.Limit);
 
         await TestBus.WaitUntilAsync(() => Volatile.Read(ref delivered) == 2);
-        await bus.Metrics.WaitAsync("received_messages", "operation=send_group: 1");
+
+        // The queues and the listening loop hold the receives. Once they have all ended, no receive is still open.
+        await Task.WhenAll(bus.Bus.DrainAsync("group:a"), bus.Bus.DrainAsync("group:b")).WaitAsync(TestBus.Limit);
+        await bus.Bus.Listener.StopAsync(Task.Delay(TestBus.Limit));
+        Assert.Equal(["operation=send_group: 1"], bus.Metrics.Read("received_messages"));
         Assert.InRange(waits, 3, int.MaxValue);
-        Assert.Single(await trace.WaitForReceivesAsync(1));
+        Assert.Single(trace.Receives);
     }
 
     // Npgsql reads notifications in the middle of a command too, and its activity is the current one there.
