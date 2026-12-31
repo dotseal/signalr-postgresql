@@ -33,7 +33,7 @@ internal sealed class PostgresBus : IAsyncDisposable
         _logger = logger;
         _timeProvider = timeProvider;
         _channels = new PostgresChannels(channelPrefix, hubName, serverName, mode);
-        _telemetry = new PostgresTelemetry(metrics ?? PostgresMetrics.Shared, hubName);
+        _telemetry = new PostgresTelemetry(metrics ?? PostgresMetrics.Shared, hubName, logger);
         Publisher = new PostgresPublisher(dataSource, _channels, serverName, mode, _telemetry, logger, timeProvider) { IdleTimeout = idle };
         Listener = new PostgresListener(dataSource, Publisher, _channels, serverName, mode, Deliver, _telemetry, logger, timeProvider) { IdleTimeout = idle };
     }

@@ -21,7 +21,7 @@ public sealed class ProcessWideTelemetryTests
     public void NothingIsAllocatedWithNobodyListening()
     {
         using var services = new ServiceCollection().AddMetrics().BuildServiceProvider();
-        using var telemetry = new PostgresTelemetry(new PostgresMetrics(services.GetRequiredService<IMeterFactory>()), "TestHub");
+        using var telemetry = new PostgresTelemetry(new PostgresMetrics(services.GetRequiredService<IMeterFactory>()), "TestHub", new RecordingLogger());
         var receives = new PostgresReceiveTracker(telemetry);
         var envelope = new PostgresEnvelope(["group:a"], new byte[] { 1 });
         var exception = new InvalidOperationException();
@@ -65,7 +65,7 @@ public sealed class ProcessWideTelemetryTests
         try
         {
             using var metrics = new MetricRecorder();
-            using var telemetry = new PostgresTelemetry(metrics.Metrics, "TestHub");
+            using var telemetry = new PostgresTelemetry(metrics.Metrics, "TestHub", new RecordingLogger());
             using var trace = new TraceRecorder();
             var send = telemetry.StartSend(PostgresOperations.SendAll, 1, 1);
             var sent = new PostgresEnvelope(["all"], new byte[] { 1 }, traceContext: PostgresTraceContext.Write(send.Activity)).Write();

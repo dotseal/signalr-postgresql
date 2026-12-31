@@ -311,6 +311,30 @@ public abstract class PostgresTracingTests(PostgresFixture postgres, ChannelMode
         Assert.Equal(trace.Call.SpanId, Assert.Single(trace.Sends).ParentSpanId);
     }
 
+    [Fact]
+    public async Task CallerKeepsAStoppedActivityWithTheFlowSuppressed()
+    {
+        await using var bus = CreateBus();
+        await bus.ConnectAsync();
+        using var trace = new TraceRecorder();
+        await StopElsewhereAsync(trace.Call);
+        Task sent;
+        using (ExecutionContext.SuppressFlow())
+        {
+            sent = bus.Bus.PublishAsync(["all"], new byte[] { 1 });
+            Assert.True(ExecutionContext.IsFlowSuppressed());
+            Assert.Same(trace.Call, Activity.Current);
+        }
+
+        await sent.WaitAsync(TestBus.Limit);
+
+        static async Task StopElsewhereAsync(Activity activity)
+        {
+            await Task.Yield();
+            activity.Stop();
+        }
+    }
+
     // In the pool that the library creates: the probe, LISTEN and UNLISTEN have no span, and the batch of a traced message
     // has one. The same connections without the filter show that the test would see them.
     [Theory]

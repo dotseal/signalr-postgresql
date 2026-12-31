@@ -83,4 +83,7 @@ internal static partial class PostgresLog
 
     [LoggerMessage(27, LogLevel.Debug, "Canceling the work on a PostgreSQL connection failed.", EventName = "CancellationFailed")]
     public static partial void CancellationFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(EventId = 28, Message = "A listener of the metrics or traces of the backplane threw an exception. The messages aren't affected.", EventName = "TelemetryFailed")]
+    public static partial void TelemetryFailed(ILogger logger, LogLevel level, Exception exception);
 }

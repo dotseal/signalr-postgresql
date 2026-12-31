@@ -397,7 +397,7 @@ internal sealed class PostgresPublisher(NpgsqlDataSource dataSource, PostgresCha
         }
         finally
         {
-            // Even if a listener of the application throws: nobody else would complete them.
+            // Even if the logger of the application throws: nobody else would complete them.
             foreach (var item in items)
             {
                 if (exception is null)

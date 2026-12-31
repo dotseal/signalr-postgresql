@@ -27,7 +27,7 @@ internal sealed class TraceRecorder : IDisposable
                 : ActivitySamplingResult.None,
             ActivityStopped = activity =>
             {
-                if (IsOurs(new ActivityContext(activity.TraceId, default, default), activity.Links))
+                if (IsOurs(activity))
                 {
                     _stopped.Enqueue(activity);
                 }
@@ -60,8 +60,10 @@ internal sealed class TraceRecorder : IDisposable
         Activity.Current = _previous;
     }
 
-    private IEnumerable<Activity> Of(ActivityKind kind) => _stopped.Where(activity => activity.Source.Name == Library && activity.Kind == kind);
+    public bool IsOurs(Activity activity) => IsOurs(new ActivityContext(activity.TraceId, default, default), activity.Links);
 
-    private bool IsOurs(ActivityContext parent, IEnumerable<ActivityLink>? links)
+    public bool IsOurs(ActivityContext parent, IEnumerable<ActivityLink>? links)
         => parent.TraceId == Call.TraceId || links?.Any(link => link.Context.TraceId == Call.TraceId) == true;
+
+    private IEnumerable<Activity> Of(ActivityKind kind) => _stopped.Where(activity => activity.Source.Name == Library && activity.Kind == kind);
 }

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 
 namespace DotSeal.AspNetCore.SignalR.PostgreSQL.Internal;
@@ -7,7 +8,8 @@ namespace DotSeal.AspNetCore.SignalR.PostgreSQL.Internal;
 internal readonly record struct PostgresSend(string? Operation, Activity? Activity);
 
 // What one hub reports. No measurement or span has message content, a connection string, or the name of a user, group,
-// connection or channel. With nobody listening, nothing here allocates.
+// connection or channel. With nobody listening, nothing here allocates. A listener of the application runs inside these calls,
+// and what it throws never leaves here: it would end the loop that called.
 internal sealed class PostgresTelemetry : IDisposable
 {
     public const string Name = "DotSeal.AspNetCore.SignalR.PostgreSQL";
@@ -27,14 +29,17 @@ internal sealed class PostgresTelemetry : IDisposable
 
     private readonly PostgresMetrics _metrics;
     private readonly string _hubName;
+    private readonly ILogger _logger;
     private long _queuedSends;
     private long _queuedDeliveries;
     private volatile bool _isListening;
+    private int _failed;
 
-    public PostgresTelemetry(PostgresMetrics metrics, string hubName)
+    public PostgresTelemetry(PostgresMetrics metrics, string hubName, ILogger logger)
     {
         _metrics = metrics;
         _hubName = hubName;
+        _logger = logger;
         HubTag = new(HubKey, hubName);
         metrics.Add(this);
     }
@@ -80,14 +85,7 @@ internal sealed class PostgresTelemetry : IDisposable
         var error = exception is null ? null : GetErrorType(exception);
         if (_metrics.SendDuration.Enabled)
         {
-            if (error is null)
-            {
-                _metrics.SendDuration.Record(duration.TotalSeconds, HubTag);
-            }
-            else
-            {
-                _metrics.SendDuration.Record(duration.TotalSeconds, HubTag, new(ErrorKey, error));
-            }
+            Record(duration, error);
         }
 
         EndSend(send, error);
@@ -130,7 +128,14 @@ internal sealed class PostgresTelemetry : IDisposable
     {
         if (_metrics.ConnectionFailures.Enabled)
         {
-            _metrics.ConnectionFailures.Add(1, HubTag, new(RoleKey, role), new(ErrorKey, GetErrorType(exception)));
+            try
+            {
+                _metrics.ConnectionFailures.Add(1, HubTag, new(RoleKey, role), new(ErrorKey, GetErrorType(exception)));
+            }
+            catch (Exception ex)
+            {
+                OnListenerFailed(ex);
+            }
         }
     }
 
@@ -152,19 +157,45 @@ internal sealed class PostgresTelemetry : IDisposable
         End(send.Activity, error);
     }
 
+    private void Record(TimeSpan duration, string? error)
+    {
+        try
+        {
+            if (error is null)
+            {
+                _metrics.SendDuration.Record(duration.TotalSeconds, HubTag);
+            }
+            else
+            {
+                _metrics.SendDuration.Record(duration.TotalSeconds, HubTag, new(ErrorKey, error));
+            }
+        }
+        catch (Exception ex)
+        {
+            OnListenerFailed(ex);
+        }
+    }
+
     private void Count(System.Diagnostics.Metrics.Counter<long> counter, string? operation, string? error)
     {
-        if (operation is null)
+        try
         {
-            counter.Add(1, HubTag, new KeyValuePair<string, object?>(ErrorKey, error));
+            if (operation is null)
+            {
+                counter.Add(1, HubTag, new KeyValuePair<string, object?>(ErrorKey, error));
+            }
+            else if (error is null)
+            {
+                counter.Add(1, HubTag, new KeyValuePair<string, object?>(OperationKey, operation));
+            }
+            else
+            {
+                counter.Add(1, HubTag, new(OperationKey, operation), new(ErrorKey, error));
+            }
         }
-        else if (error is null)
+        catch (Exception ex)
         {
-            counter.Add(1, HubTag, new KeyValuePair<string, object?>(OperationKey, operation));
-        }
-        else
-        {
-            counter.Add(1, HubTag, new(OperationKey, operation), new(ErrorKey, error));
+            OnListenerFailed(ex);
         }
     }
 
@@ -176,7 +207,15 @@ internal sealed class PostgresTelemetry : IDisposable
         {
             // Only the parent given here counts: a notification can arrive in the middle of a command of Npgsql.
             Activity.Current = null;
-            activity = Source.StartActivity(Name + "." + operationName, kind, parent, tags, link is { } context ? [new ActivityLink(context)] : null);
+            try
+            {
+                activity = Source.StartActivity(Name + "." + operationName, kind, parent, tags, link is { } context ? [new ActivityLink(context)] : null);
+            }
+            finally
+            {
+                // When a listener throws at the start, the activity is already the current one, and it goes on.
+                activity ??= Activity.Current;
+            }
         });
         if (activity is not null)
         {
@@ -186,7 +225,7 @@ internal sealed class PostgresTelemetry : IDisposable
         return activity;
     }
 
-    private static void End(Activity? activity, string? error)
+    private void End(Activity? activity, string? error)
     {
         if (activity is null)
         {
@@ -204,17 +243,33 @@ internal sealed class PostgresTelemetry : IDisposable
 
     // In a copy of the context, so that Activity.Current stays as it was. Setting it back isn't enough: .NET refuses an
     // activity that has stopped, which is the current one of what a hub method left running.
-    private static void RunApart(Action action)
+    private void RunApart(Action action)
     {
-        if (ExecutionContext.Capture() is { } context)
+        // There is no copy to take while the caller suppresses the flow of the context.
+        var suppressed = ExecutionContext.IsFlowSuppressed();
+        if (suppressed)
         {
-            ExecutionContext.Run(context, static state => ((Action)state!)(), action);
-            return;
+            ExecutionContext.RestoreFlow();
         }
 
-        // The caller suppressed the flow of the context, so there is no copy to run in.
-        var previous = Activity.Current;
-        action();
-        Activity.Current = previous;
+        try
+        {
+            ExecutionContext.Run(ExecutionContext.Capture()!, static state => ((Action)state!)(), action);
+        }
+        catch (Exception ex)
+        {
+            OnListenerFailed(ex);
+        }
+        finally
+        {
+            if (suppressed)
+            {
+                ExecutionContext.SuppressFlow();
+            }
+        }
     }
+
+    // It can fail at every message, so only the first one is a warning.
+    private void OnListenerFailed(Exception exception)
+        => PostgresLog.TelemetryFailed(_logger, Interlocked.Exchange(ref _failed, 1) == 0 ? LogLevel.Warning : LogLevel.Debug, exception);
 }

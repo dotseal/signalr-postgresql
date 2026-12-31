@@ -47,12 +47,14 @@ The `Meter` and the `ActivitySource` are named `DotSeal.AspNetCore.SignalR.Postg
 
 No metric or span of the library has message content, a connection string, or the name of a user, group, connection, or channel. Baggage never travels between servers, because the application can put personal data in it.
 
+A listener of the application runs inside the calls of the library, and .NET lets what it throws come back. The library catches it and logs `TelemetryFailed`, the first time as a warning and then at the debug level, so a listener that fails doesn't stop the messages or the loops that send and receive them.
+
 ### Metrics
 
 The [README](../README.md#logs-metrics-and-traces) lists them.
 
 - **The names are the library's own,** in the style of ASP.NET Core.
-- **Every metric has the hub, and only the message counters have the operation,** such as a send to a group. It shows which kind of send dominates or fails, and never to whom. The duration doesn't have it, because a batch mixes all kinds and they take the same time.
+- **Every metric has the hub, and only the message counters have the operation,** such as a send to a group. It shows which kind of send dominates or fails, and never to whom. The README has its values. A received message has the kind of its destination, because a copy doesn't say whether it came from a list. The duration doesn't have it, because a batch mixes all kinds and they take the same time.
 - **The queues and the listening state are read when metrics are collected.** They are right even when the collection starts after the application.
 - **With `AddPostgres`, the `Meter` comes from the `IMeterFactory` of the services,** as in SignalR. A hub registered without `AddPostgres` uses a `Meter` shared by the process, because the public constructor doesn't receive a factory.
 

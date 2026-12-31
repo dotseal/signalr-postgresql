@@ -12,7 +12,7 @@ public sealed class PostgresReceiveTrackerTests : IDisposable
 
     public PostgresReceiveTrackerTests()
     {
-        _telemetry = new PostgresTelemetry(_metrics.Metrics, "TestHub");
+        _telemetry = new PostgresTelemetry(_metrics.Metrics, "TestHub", new RecordingLogger());
         _receives = new PostgresReceiveTracker(_telemetry);
     }
 

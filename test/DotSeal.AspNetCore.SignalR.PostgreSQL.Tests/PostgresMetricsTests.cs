@@ -348,9 +348,9 @@ public abstract class PostgresMetricsTests(PostgresFixture postgres, ChannelMode
         await using var here = NpgsqlDataSource.Create(postgres.ConnectionString);
         await using var there = NpgsqlDataSource.Create(new NpgsqlConnectionStringBuilder(postgres.ConnectionString) { Database = database }.ConnectionString);
         using var metrics = new MetricRecorder();
-        using var telemetry = new PostgresTelemetry(metrics.Metrics, "TestHub");
         var time = new ManualTimeProvider();
         var logger = new RecordingLogger();
+        using var telemetry = new PostgresTelemetry(metrics.Metrics, "TestHub", logger);
         var server = Guid.NewGuid().ToString("N");
         var channels = new PostgresChannels(_prefix, "TestHub", server, mode);
         var publisher = new PostgresPublisher(there, channels, server, mode, telemetry, logger, time);
