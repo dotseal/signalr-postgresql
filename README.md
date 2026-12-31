@@ -154,7 +154,16 @@ The names start with `dotseal.signalr.postgresql.`, and every metric has the hub
 | `active_listeners` | UpDownCounter | 1 while this server receives notifications, and 0 while it doesn't | |
 | `connection_failures` | Counter | Connections that worked and were lost | `dotseal.signalr.postgresql.connection.role` (`listen` or `publish`), `error.type` |
 
-- **The operation** is the kind of send, such as `send_all`, `send_group` or `send_users`, and never its destination. `error.type` is only on failures.
+- **The operation** is the kind of send, and never its destination:
+
+  | Operation | In | What the application did |
+  |---|---|---|
+  | `send_all`, `send_group`, `send_user`, `send_connection` | sent and received | Sent to all, or to one group, user or connection. The variants with `Except` are included |
+  | `send_groups`, `send_users`, `send_connections` | sent | Sent to a list. Each server receives it as `send_group`, `send_user` or `send_connection` |
+  | `invoke_connection` | sent and received | Asked a client for a result |
+  | `change_group` | sent | Added a connection of another server to a group, or removed it. It isn't a message to clients, so leave it out when you add up what was sent |
+
+- **`error.type` is only on failures.** It is the SQLSTATE when PostgreSQL answered with an error, and otherwise the type of the exception. A received message that was discarded has `invalid_message`, when it can't be read, or `unsupported_version`, when a server with another message format sent it. One discarded before it was read has no operation.
 - **PostgreSQL also delivers a message to the server that sent it,** so `received_messages` includes the server's own messages.
 - **A received message doesn't prove that a client got it.** A failure to write to a client is only logged.
 - With a connection string, the pool of each hub is named `DotSeal.SignalR:<hub>`, such as `DotSeal.SignalR:ChatHub`, in `db.client.connection.pool.name`.
